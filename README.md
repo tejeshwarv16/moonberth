@@ -29,7 +29,7 @@ first. The part worth reading is the server.
 ## How the backend works
 
 ```mermaid
-flowchart LR
+flowchart TB
   T[Traveller] --> W
   S[Agency staff] --> W
   A[Admin] --> W
