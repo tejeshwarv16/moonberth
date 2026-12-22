@@ -1,11 +1,9 @@
 //! Everything you see in 3D is built here from numbers: the coach shell, the cabins and the name letters.
 
-use crate::data::{Coach, FLOOR, Kind, LOWER_BASE, Layout, Place, UPPER_BASE};
-use glam::{Vec2, Vec3, vec2, vec3};
+use crate::data::{self, Body, FLOOR, Kind, LOWER_BASE, Layout, NOSE, Place, UPPER_BASE};
+use glam::{Vec2, Vec3, Vec4, vec2, vec3, vec4};
 
-pub const HALF_LEN: f32 = 7.45;
 pub const HALF_WID: f32 = 1.275;
-pub const AXLES: [f32; 3] = [4.05, -3.55, -4.95];
 pub const WHEEL_R: f32 = 0.52;
 /// Middle of the passenger door.
 pub const DOOR_X: f32 = 5.75;
@@ -139,26 +137,265 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Roof height along the coach: low at the back, a step up behind the middle, falling at the nose.
-pub fn roof(x: f32, raised: bool) -> f32 {
-    3.45 + if raised { 0.32 } else { 0.0 } + 0.27 * smooth(-3.0, -1.5, x) - 0.22 * smooth(5.6, 7.45, x)
+/// The measurements that make one body look unlike another. Lengths are metres, heights are from the ground.
+#[derive(Clone, Copy)]
+pub struct Shape {
+    /// Front, then one or two at the back (the same twice means one).
+    pub axles: [f32; 3],
+    /// Bottom and top of the side glass, then of a second row; zeros mean there is none.
+    pub glass: [f32; 4],
+    /// Length of one side window and half the post between two.
+    pub pane: [f32; 2],
+    /// Left end, width and foot of the agency's name on the side.
+    pub sign: [f32; 3],
+    /// Which front and which paint pattern the shader draws.
+    pub face: i32,
+    pub art: i32,
+    /// How far the windscreen leans back, and how round the nose is from above.
+    rake: f32,
+    bulge: f32,
+    corner: f32,
+    edge: f32,
+    lean: f32,
+    rear: f32,
+    /// Roof height, a step up (from, to, by) and the fall towards the nose (from, by).
+    roof: f32,
+    step: [f32; 3],
+    fall: [f32; 2],
+}
+const NAME: [f32; 3] = [-1.75, 5.1, 1.30];
+const TOURER: Shape = Shape {
+    axles: [4.05, -3.55, -4.95],
+    glass: [1.93, 2.98, 0.0, 0.0],
+    pane: [1.955, 0.022],
+    sign: NAME,
+    face: 0,
+    art: 0,
+    rake: 0.62,
+    bulge: 0.16,
+    corner: 0.42,
+    edge: 0.3,
+    lean: 0.07,
+    rear: 0.12,
+    roof: 3.45,
+    step: [-3.0, -1.5, 0.27],
+    fall: [5.6, 0.22],
+};
+static SHAPES: [Shape; 10] = [
+    TOURER,
+    // Express 12
+    Shape {
+        axles: [4.05, -2.2, -2.2],
+        glass: [1.93, 2.95, 0.0, 0.0],
+        pane: [1.55, 0.03],
+        art: 1,
+        rake: 0.42,
+        bulge: 0.13,
+        corner: 0.36,
+        edge: 0.26,
+        roof: 3.5,
+        step: [0.0, 1.0, 0.0],
+        fall: [5.8, 0.16],
+        ..TOURER
+    },
+    // Double-decker
+    Shape {
+        glass: [1.52, 2.20, 2.66, 3.30],
+        pane: [1.7, 0.03],
+        sign: [-1.75, 4.6, 0.92],
+        face: 3,
+        art: 3,
+        rake: 0.30,
+        bulge: 0.2,
+        corner: 0.5,
+        lean: 0.05,
+        roof: 3.95,
+        step: [0.0, 1.0, 0.0],
+        fall: [5.9, 0.12],
+        ..TOURER
+    },
+    // Sleeper box
+    Shape {
+        axles: [4.05, -3.4, -3.4],
+        glass: [1.55, 2.12, 2.52, 2.96],
+        pane: [1.92, 0.24],
+        sign: [-1.75, 5.0, 0.94],
+        face: 1,
+        art: 5,
+        rake: 0.12,
+        bulge: 0.1,
+        corner: 0.3,
+        edge: 0.17,
+        lean: 0.02,
+        rear: 0.03,
+        step: [0.0, 1.0, 0.0],
+        fall: [6.4, 0.05],
+        ..TOURER
+    },
+    // Highway classic
+    Shape {
+        axles: [4.05, -2.0, -2.0],
+        glass: [1.93, 2.84, 0.0, 0.0],
+        pane: [1.1, 0.055],
+        sign: [-1.75, 5.1, 1.18],
+        face: 1,
+        art: 4,
+        rake: 0.06,
+        bulge: 0.06,
+        corner: 0.24,
+        lean: 0.03,
+        rear: 0.02,
+        roof: 3.47,
+        step: [0.0, 1.0, 0.0],
+        fall: [6.3, 0.10],
+        ..TOURER
+    },
+    // Electric
+    Shape {
+        axles: [4.05, -3.2, -3.2],
+        glass: [1.72, 3.00, 0.0, 0.0],
+        pane: [2.6, 0.012],
+        sign: [-1.75, 5.0, 1.08],
+        face: 2,
+        art: 2,
+        rake: 0.66,
+        bulge: 0.24,
+        corner: 0.52,
+        edge: 0.34,
+        lean: 0.08,
+        roof: 3.55,
+        step: [0.0, 1.0, 0.0],
+        fall: [5.4, 0.22],
+        ..TOURER
+    },
+    // Midi
+    Shape {
+        axles: [4.05, 0.25, 0.25],
+        glass: [1.88, 2.90, 0.0, 0.0],
+        pane: [1.3, 0.03],
+        sign: [-0.85, 4.2, 1.28],
+        art: 1,
+        rake: 0.5,
+        bulge: 0.14,
+        step: [0.0, 1.0, 0.0],
+        fall: [5.6, 0.12],
+        ..TOURER
+    },
+    // Panorama
+    Shape {
+        axles: [4.05, -3.3, -3.3],
+        glass: [1.62, 3.12, 0.0, 0.0],
+        pane: [2.35, 0.012],
+        sign: [-1.75, 4.9, 0.98],
+        art: 1,
+        rake: 0.62,
+        bulge: 0.2,
+        corner: 0.45,
+        roof: 3.5,
+        step: [-5.6, -4.6, 0.22],
+        fall: [5.4, 0.25],
+        ..TOURER
+    },
+    // Hill runner
+    Shape {
+        axles: [4.05, -1.2, -1.2],
+        glass: [1.93, 2.84, 0.0, 0.0],
+        pane: [1.0, 0.06],
+        sign: [-1.35, 4.7, 1.27],
+        face: 1,
+        art: 5,
+        rake: 0.1,
+        bulge: 0.08,
+        corner: 0.3,
+        lean: 0.03,
+        rear: 0.02,
+        step: [0.0, 1.0, 0.0],
+        fall: [6.3, 0.08],
+        ..TOURER
+    },
+    // Aero
+    Shape {
+        glass: [1.86, 2.90, 0.0, 0.0],
+        pane: [3.9, 0.008],
+        sign: [-1.75, 5.1, 1.22],
+        face: 2,
+        art: 2,
+        rake: 0.7,
+        bulge: 0.26,
+        corner: 0.6,
+        edge: 0.34,
+        lean: 0.09,
+        rear: 0.28,
+        step: [-7.4, -1.0, 0.40],
+        fall: [3.6, 0.45],
+        ..TOURER
+    },
+];
+impl Shape {
+    /// `glass` on a taller bus: the top row moves up with the roof.
+    pub fn panes(&self, raised: bool) -> Vec4 {
+        let ([a, b, c, d], r) = (self.glass, raise(raised));
+        if d > 0.0 { vec4(a, b, c + r, d + r) } else { vec4(a, b + r, 0.0, 0.0) }
+    }
+}
+pub fn shape(body: Body) -> &'static Shape {
+    &SHAPES[body as usize]
+}
+/// Layouts with an upper deck stand this much taller.
+pub fn raise(raised: bool) -> f32 {
+    if raised { 0.32 } else { 0.0 }
+}
+/// Roof height along the bus.
+pub fn roof(x: f32, body: Body, raised: bool) -> f32 {
+    let s = shape(body);
+    s.roof + raise(raised) + s.step[2] * smooth(s.step[0], s.step[1], x) - s.fall[1] * smooth(s.fall[0], NOSE, x)
+}
+
+/// The model from the side as SVG paths, skin then glass, in metres (y down from 4.6 m).
+pub fn sketch(body: Body) -> [String; 2] {
+    let (s, tail, tall) = (shape(body), body.tail(), !body.fits(Layout::Seats22));
+    let mut skin = format!("M{tail} 4.2");
+    let steps = 24;
+    for k in 0..=steps {
+        let x = tail + (NOSE - s.rake - 0.1 - tail) * k as f32 / steps as f32;
+        skin += &format!("L{x:.2} {:.2}", 4.6 - roof(x, body, tall));
+    }
+    for k in (0..=6).rev() {
+        let up = k as f32 / 6.0;
+        skin += &format!("L{:.2} {:.2}", NOSE - s.rake * up.powf(1.7), 4.6 - 1.45 - up * (roof(NOSE, body, tall) - 1.5));
+    }
+    skin += &format!("L{NOSE} 4.2Z");
+    let [a, b, c, d] = s.panes(tall).to_array();
+    let span = 4.27 - tail;
+    let count = (span / s.pane[0]).round().max(1.0);
+    let mut glass = String::new();
+    for (lo, hi) in [(a, b), (c, d)].into_iter().filter(|r| r.1 > 0.0) {
+        for k in 0..count as usize {
+            let (x, w) = (tail + 0.59 + span * k as f32 / count, span / count);
+            let post = s.pane[1].max(0.05);
+            glass += &format!("M{:.2} {:.2}h{:.2}v{:.2}h-{:.2}z", x + post, 4.6 - hi, w - 2.0 * post, hi - lo, w - 2.0 * post);
+        }
+    }
+    glass += "M5.2 1.75h.95l.45 2.3h-1.4z";
+    [skin, glass]
 }
 
 /// The body skin. The colour channel keeps (x before the nose is raked, distance round, nose weight),
 /// and the shader decides from position what is paint, window, door or lamp.
-pub fn shell(raised: bool) -> Mesh {
+pub fn shell(body: Body, raised: bool) -> Mesh {
+    let (like, tail) = (shape(body), body.tail());
     // outline seen from above, anticlockwise from the back
     let mut line: Vec<Vec2> = Vec::new();
-    let (l, w, rf, rb) = (HALF_LEN, HALF_WID, 0.42, 0.2);
+    let (l, w, rf, rb) = (NOSE, HALF_WID, like.corner, 0.2);
     let mut seg = |a: Vec2, b: Vec2, n: usize| (0..n).for_each(|k| line.push(a.lerp(b, k as f32 / n as f32)));
     let arc = |c: Vec2, r: f32, from: f32| -> Vec<Vec2> {
         (0..=8).map(|k| c + Vec2::from_angle((from + k as f32 / 8.0 * 90.0).to_radians()) * r).collect()
     };
     let corners = [
-        arc(vec2(-l + rb, -w + rb), rb, 180.0),
+        arc(vec2(tail + rb, -w + rb), rb, 180.0),
         arc(vec2(l - rf, -w + rf), rf, 270.0),
         arc(vec2(l - rf, w - rf), rf, 0.0),
-        arc(vec2(-l + rb, w - rb), rb, 90.0),
+        arc(vec2(tail + rb, w - rb), rb, 90.0),
     ];
     for k in 0..4 {
         for p in corners[k].windows(2) {
@@ -176,12 +413,12 @@ pub fn shell(raised: bool) -> Mesh {
     const ROUND: usize = 7;
     const TOP: usize = 5;
     let rows = SIDE + ROUND + TOP + 1;
-    let r = 0.3;
+    let r = like.edge;
     let mut pts = Vec::with_capacity(rows * n);
     for row in 0..rows {
         for (k, &p) in line.iter().enumerate() {
-            let h = roof(p.x, raised);
-            let lean = |y: f32| 0.07 * smooth(1.9, h, y);
+            let h = roof(p.x, body, raised);
+            let lean = |y: f32| like.lean * smooth(1.9, h, y);
             let (y, inset, q) = if row <= SIDE {
                 let y = 0.3 + (h - r - 0.3) * row as f32 / SIDE as f32;
                 (y, lean(y), 0.0)
@@ -193,12 +430,13 @@ pub fn shell(raised: bool) -> Mesh {
                 (h + 0.04 * (1.0 - (1.0 - q) * (1.0 - q)), lean(h - r) + r, q)
             };
             let mut o = p - normal2(k) * inset;
-            o = o.lerp(vec2(o.x.clamp(-l + 1.2, l - 1.2), 0.0), q);
+            o = o.lerp(vec2(o.x.clamp(tail + 1.2, l - 1.2), 0.0), q);
             let nose = smooth(6.35, 7.45, p.x) * (1.0 - q);
             let up = ((y - 1.45) / (h - 1.45)).clamp(0.0, 1.0);
-            let bulge = 0.16 * (1.0 - (o.y / w).powi(2));
-            let x =
-                o.x + nose * (bulge - 0.62 * up.powf(1.7) - 0.14 * smooth(0.75, 0.3, y)) + smooth(-7.0, -7.45, p.x) * (1.0 - q) * 0.12 * up;
+            let bulge = like.bulge * (1.0 - (o.y / w).powi(2));
+            let x = o.x
+                + nose * (bulge - like.rake * up.powf(1.7) - 0.14 * smooth(0.75, 0.3, y))
+                + smooth(tail + 0.45, tail, p.x) * (1.0 - q) * like.rear * up;
             pts.push((vec3(x, y, o.y), [p.x, k as f32 / n as f32, nose, 0.1]));
         }
     }
@@ -210,7 +448,7 @@ pub fn shell(raised: bool) -> Mesh {
             let du = at(row, k + 1) - at(row, k + n - 1);
             let dv = at((row + 1).min(rows - 1), k) - at(row.saturating_sub(1), k);
             let mut nn = du.cross(dv).normalize_or(Vec3::Y);
-            if nn.dot(p - vec3(p.x.clamp(-6.0, 5.6), 1.9, 0.0)) < 0.0 {
+            if nn.dot(p - vec3(p.x.clamp(tail + 1.45, 5.6), 1.9, 0.0)) < 0.0 {
                 nn = -nn;
             }
             m.vert(p, nn, c);
@@ -331,18 +569,19 @@ pub fn place(p: &Place) -> Mesh {
 }
 
 /// The fixed parts of a coach: floor, steps, ceiling, racks, driver's place and the chassis under it.
-pub fn cabin(c: &Coach) -> Mesh {
+pub fn cabin(layout: Layout, body: Body, accent: u32) -> Mesh {
     let mut m = Mesh::default();
-    let raised = c.layout.raised();
+    let (tail, axles) = (body.tail(), shape(body).axles);
+    let raised = layout.raised();
     let top = if raised { 3.62 } else { 3.32 };
-    let az = c.layout.aisle();
-    let accent = rgb(c.paint[2]);
+    let az = layout.aisle();
+    let accent = rgb(accent);
     let glow = [accent.x, accent.y, accent.z, GLOW];
     let warm = [1.0, 0.72, 0.42, GLOW];
-    let floor = if c.layout == Layout::Suites { WALNUT } else { OAK };
+    let floor = if layout == Layout::Suites { WALNUT } else { OAK };
     let grey = [0.05, 0.05, 0.055, 0.7];
 
-    m.bx(vec3(-7.25, 0.93, -1.22), vec3(5.15, FLOOR, 1.22), floor);
+    m.bx(vec3(tail + 0.2, 0.93, -1.22), vec3(5.15, FLOOR, 1.22), floor);
     m.bx(vec3(5.15, 0.93, -1.22), vec3(6.95, FLOOR, 0.12), grey);
     m.bx(vec3(6.38, 0.40, 0.12), vec3(6.95, FLOOR, 1.16), grey);
     for (k, y) in [0.42f32, 0.70].into_iter().enumerate() {
@@ -352,43 +591,40 @@ pub fn cabin(c: &Coach) -> Mesh {
         m.bx(vec3(5.17, y, z - 0.03), vec3(6.36, y + 0.3, z - 0.01), grey);
     }
     // chassis, kept clear of the wheels
-    m.bx(vec3(-7.1, 0.36, -0.82), vec3(5.0, 0.93, 0.82), grey);
-    for (a, b) in [(-2.8, 3.3), (-7.0, -5.75)] {
+    m.bx(vec3(tail + 0.35, 0.36, -0.82), vec3(5.0, 0.93, 0.82), grey);
+    for (a, b) in [(axles[1] + 0.75, 3.3), (tail + 0.45, axles[2] - 0.8)] {
         m.bx(vec3(a, 0.34, -1.2), vec3(b, 0.92, 1.2), grey);
     }
 
     // rear wall and the pantry in front of it
-    let last = match c.layout {
-        Layout::Seats22 | Layout::Seats21 => -6.35,
-        Layout::Mixed => -5.15,
-        _ => -5.15,
-    };
+    let last = data::places(layout, body).iter().map(|p| p.x - if p.kind == Kind::Recliner { 0.65 } else { 1.02 }).fold(5.0, f32::min);
     for s in [-1.0f32, 1.0] {
         let inner = az + s * 0.36;
         m.bx(vec3(last - 0.06, FLOOR, inner), vec3(last, top, s * 1.2), CREAM);
-        if last > -6.0 {
-            m.bx(vec3(last - 1.7, FLOOR, inner), vec3(last - 0.06, FLOOR + 0.9, s * 1.2), CREAM);
+        if last - tail > 1.6 {
+            m.bx(vec3((tail + 0.4).max(last - 1.7), FLOOR, inner), vec3(last - 0.06, FLOOR + 0.9, s * 1.2), CREAM);
         }
     }
-    m.bx(vec3(-7.2, FLOOR, -1.2), vec3(-7.12, 2.2, 1.2), CREAM);
+    m.bx(vec3(tail + 0.25, FLOOR, -1.2), vec3(tail + 0.33, 2.2, 1.2), CREAM);
 
     // ceiling with a light trough over the aisle
     let trim = [0.55, 0.47, 0.41, 0.8];
-    m.bx(vec3(-7.1, top, -1.17), vec3(6.2, top + 0.03, 1.17), trim);
+    m.bx(vec3(tail + 0.35, top, -1.17), vec3(6.2, top + 0.03, 1.17), trim);
     for s in [-0.17f32, 0.17] {
-        m.bx(vec3(-7.0, top - 0.02, az + s - 0.012), vec3(4.9, top - 0.004, az + s + 0.012), warm);
+        m.bx(vec3(tail + 0.45, top - 0.02, az + s - 0.012), vec3(4.9, top - 0.004, az + s + 0.012), warm);
     }
-    let mut x = -5.5;
+    let mut x = tail + 1.95;
     while x < 5.2 {
         m.rbox(vec3(x, top - 0.012, az), vec3(0.16, 0.024, 0.16), 0.01, 0.0, warm);
         x += 1.92;
     }
     if !raised {
         for s in [-1.0f32, 1.0] {
-            m.rbox(vec3(-0.9, FLOOR + 1.86, s * 1.0), vec3(11.0, 0.2, 0.42), 0.06, 0.0, CREAM);
-            m.bx(vec3(-6.3, FLOOR + 1.755, s * 0.80 - 0.012), vec3(4.6, FLOOR + 1.77, s * 0.80 + 0.012), glow);
-            for r in 0..11 {
-                m.rbox(vec3(4.1 - r as f32 * 0.98, FLOOR + 1.755, s * 0.98), vec3(0.2, 0.02, 0.12), 0.008, 0.0, DARK);
+            let back = tail + 1.05;
+            m.rbox(vec3((back + 4.6) / 2.0, FLOOR + 1.86, s * 1.0), vec3(4.6 - back, 0.2, 0.42), 0.06, 0.0, CREAM);
+            m.bx(vec3(back + 0.1, FLOOR + 1.755, s * 0.80 - 0.012), vec3(4.6, FLOOR + 1.77, s * 0.80 + 0.012), glow);
+            for x in (0..11).map(|r| 4.1 - r as f32 * 0.98).filter(|x| *x > back + 0.2) {
+                m.rbox(vec3(x, FLOOR + 1.755, s * 0.98), vec3(0.2, 0.02, 0.12), 0.008, 0.0, DARK);
             }
         }
     }
@@ -412,15 +648,140 @@ pub fn cabin(c: &Coach) -> Mesh {
     m
 }
 
-/// Bits bolted to the outside: mirrors and side markers.
-pub fn trim(raised: bool) -> Mesh {
+/// Everything bolted to the outside: mirrors, side markers and whatever the model carries on its roof and ends.
+pub fn trim(body: Body, raised: bool) -> Mesh {
+    const SILVER: Col = [0.55, 0.56, 0.58, 0.26];
+    const WHITE: Col = [0.66, 0.67, 0.67, 0.45];
+    const GLASS: Col = [0.02, 0.024, 0.032, 0.08];
+    const WARM: Col = [1.0, 0.80, 0.50, GLOW];
     let mut m = Mesh::default();
-    let h = roof(6.8, raised);
+    let (like, tail) = (shape(body), body.tail());
+    let top = |x: f32| roof(x, body, raised) + 0.04;
+    let upright = like.face == 1;
+    let h = roof(6.8, body, raised).min(3.7);
+    let fore = (0.62 - like.rake) * 0.7;
     for s in [-1.0f32, 1.0] {
-        m.rbox(vec3(7.18, h - 0.42, s * 1.22), vec3(0.5, 0.05, 0.05), 0.02, -0.25, DARK);
-        m.rbox(vec3(7.42, h - 0.78, s * 1.27), vec3(0.09, 0.62, 0.2), 0.04, 0.0, DARK);
-        for x in [-6.2, -2.2, 0.0, 1.9, 5.0] {
-            m.rbox(vec3(x, 0.66, s * 1.278), vec3(0.13, 0.055, 0.014), 0.006, 0.0, [1.0, 0.36, 0.06, GLOW]);
+        if upright {
+            for y in [2.72, 2.16] {
+                m.rbox(vec3(7.2, y, s * 1.42), vec3(0.05, 0.04, 0.36), 0.015, 0.0, DARK);
+            }
+            m.rbox(vec3(7.22, 2.44, s * 1.58), vec3(0.08, 0.6, 0.2), 0.03, 0.0, DARK);
+        } else {
+            m.rbox(vec3(7.18 + fore, h - 0.42, s * 1.22), vec3(0.5, 0.05, 0.05), 0.02, -0.25, DARK);
+            m.rbox(vec3(7.42 + fore, h - 0.78, s * 1.27), vec3(0.09, 0.62, 0.2), 0.04, 0.0, DARK);
+        }
+        for x in [-6.2, -5.4, -2.2, 0.0, 1.9, 5.0] {
+            if x > tail + 0.5 && like.axles.iter().all(|a| (a - x).abs() > 0.8) {
+                m.rbox(vec3(x, 0.66, s * 1.278), vec3(0.13, 0.055, 0.014), 0.006, 0.0, [1.0, 0.36, 0.06, GLOW]);
+            }
+        }
+    }
+    // roof air conditioner with its fans
+    let pod = |m: &mut Mesh, x: f32, len: f32, wide: f32| {
+        m.rbox(vec3(x, top(x) + 0.09, 0.0), vec3(len, 0.24, wide), 0.09, 0.0, WHITE);
+        for k in [-0.3f32, 0.3] {
+            m.rbox(vec3(x + k * len, top(x) + 0.212, 0.0), vec3(len * 0.34, 0.012, wide * 0.6), 0.005, 0.0, DARK);
+        }
+    };
+    let ladder = |m: &mut Mesh| {
+        for z in [0.42, 0.82] {
+            m.rbox(vec3(tail - 0.06, (1.1 + top(tail)) / 2.0, z), vec3(0.035, top(tail) - 0.9, 0.035), 0.015, 0.0, SILVER);
+        }
+        for k in 0..7 {
+            m.rbox(vec3(tail - 0.06, 1.2 + k as f32 * 0.33, 0.62), vec3(0.028, 0.028, 0.4), 0.012, 0.0, SILVER);
+        }
+    };
+    // luggage rack from `a` to `b`, with bags under a net
+    let rack = |m: &mut Mesh, a: f32, b: f32| {
+        let (mid, y) = ((a + b) / 2.0, top(a).max(top(b)));
+        for z in [-1.0f32, 1.0] {
+            m.rbox(vec3(mid, y + 0.27, z), vec3(b - a, 0.035, 0.035), 0.015, 0.0, SILVER);
+            let posts = ((b - a) / 0.9).round();
+            for k in 0..=posts as usize {
+                m.rbox(vec3(a + (b - a) * k as f32 / posts, y + 0.12, z), vec3(0.03, 0.32, 0.03), 0.012, 0.0, SILVER);
+            }
+        }
+        for x in [a, b] {
+            m.rbox(vec3(x, y + 0.27, 0.0), vec3(0.035, 0.035, 2.0), 0.015, 0.0, SILVER);
+        }
+        let mut x = a;
+        while x <= b {
+            m.rbox(vec3(x, y + 0.02, 0.0), vec3(0.05, 0.03, 2.0), 0.01, 0.0, SILVER);
+            x += 0.45;
+        }
+        let bags: [Col; 5] =
+            [[0.20, 0.07, 0.04, 0.8], [0.04, 0.08, 0.17, 0.7], [0.22, 0.17, 0.09, 0.9], [0.05, 0.12, 0.08, 0.8], [0.24, 0.05, 0.05, 0.7]];
+        let mut rng = data::Rng(7);
+        let mut x = a + 0.55;
+        while x < b - 0.5 {
+            for z in [-0.5f32, 0.45] {
+                let size = vec3(0.6 + 0.3 * rng.roll() as f32, 0.24 + 0.22 * rng.roll() as f32, 0.6 + 0.25 * rng.roll() as f32);
+                m.rbox(vec3(x, y + 0.04 + size.y / 2.0, z), size, 0.07, 0.0, bags[(rng.roll() * 5.0) as usize % 5]);
+            }
+            x += 1.0;
+        }
+    };
+    match body {
+        Body::Tourer => {}
+        Body::Express => pod(&mut m, -0.6, 2.9, 1.7),
+        Body::Double => {
+            for x in [-5.6, -0.5] {
+                m.rbox(vec3(x, top(x) + 0.01, 0.0), vec3(1.0, 0.05, 1.0), 0.02, 0.0, DARK);
+            }
+        }
+        Body::Sleeper => {
+            pod(&mut m, -3.3, 2.4, 1.6);
+            pod(&mut m, 1.7, 2.4, 1.6);
+            ladder(&mut m);
+        }
+        Body::Highway => {
+            rack(&mut m, tail + 0.5, 3.4);
+            ladder(&mut m);
+            // peak over the windscreen
+            m.rbox(vec3(7.56, top(7.3) - 0.14, 0.0), vec3(0.42, 0.04, 2.2), 0.015, -0.28, DARK);
+            m.rbox(vec3(7.5, 0.5, 0.0), vec3(0.16, 0.2, 2.4), 0.07, 0.0, SILVER);
+        }
+        Body::Electric => {
+            for (x, len) in [(-3.0, 4.6), (2.2, 3.8)] {
+                m.rbox(vec3(x, top(x) + 0.07, 0.0), vec3(len, 0.24, 1.86), 0.11, 0.0, WHITE);
+                m.rbox(vec3(x, top(x) + 0.192, 0.0), vec3(len - 0.6, 0.012, 1.3), 0.005, 0.0, GLASS);
+            }
+            m.rbox(vec3(5.0, top(5.0) + 0.06, 0.0), vec3(0.34, 0.16, 0.05), 0.02, -0.3, DARK);
+        }
+        Body::Midi => pod(&mut m, 1.9, 1.8, 1.4),
+        Body::Panorama => {
+            for k in 0..4 {
+                let x = -3.3 + k as f32 * 2.1;
+                m.rbox(vec3(x, top(x) + 0.004, 0.0), vec3(1.95, 0.03, 1.5), 0.012, 0.0, GLASS);
+            }
+            m.rbox(vec3(-5.7, top(-5.7) + 0.05, 0.0), vec3(0.9, 0.16, 1.5), 0.06, 0.0, WHITE);
+        }
+        Body::Hill => {
+            rack(&mut m, tail + 0.5, 1.6);
+            // the spare hangs on the back
+            let spare = wheel();
+            let first = m.v.len() as u32 / 10;
+            for v in spare.v.chunks(10) {
+                m.vert(vec3(tail - 0.18 - v[2], 1.62 + v[1], -0.25 + v[0]), vec3(-v[5], v[4], v[3]), [v[6], v[7], v[8], v[9]]);
+            }
+            m.i.extend(spare.i.iter().map(|i| first + i));
+            for y in [0.55, 0.86, 1.17] {
+                m.rbox(vec3(7.72, y, 0.0), vec3(0.06, 0.06, 1.9), 0.028, 0.0, SILVER);
+            }
+            for z in [-0.95f32, -0.4, 0.4, 0.95] {
+                m.rbox(vec3(7.72, 0.86, z), vec3(0.055, 0.72, 0.055), 0.025, 0.0, SILVER);
+                m.rbox(vec3(7.0, top(7.0) + 0.1, z * 0.85), vec3(0.12, 0.17, 0.2), 0.04, 0.0, DARK);
+                m.rbox(vec3(7.065, top(7.0) + 0.1, z * 0.85), vec3(0.012, 0.12, 0.15), 0.004, 0.0, WARM);
+            }
+        }
+        Body::Aero => {
+            for x in [-1.3, -0.1, 1.1] {
+                m.rbox(vec3(x, top(x) + 0.004, 0.0), vec3(1.1, 0.03, 1.4), 0.012, 0.0, GLASS);
+            }
+            m.rbox(vec3(tail + 0.42, top(tail + 0.4) + 0.26, 0.0), vec3(0.7, 0.05, 2.1), 0.022, 0.12, DARK);
+            for z in [-0.7, 0.7] {
+                m.rbox(vec3(tail + 0.5, top(tail + 0.5) + 0.11, z), vec3(0.34, 0.3, 0.04), 0.015, 0.0, DARK);
+            }
         }
     }
     m
@@ -530,7 +891,7 @@ pub fn letters(font: &ttf_parser::Face, word: &str, height: f32, depth: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::{FLEET, places};
+    use crate::data::places;
 
     fn check(m: &Mesh, what: &str) {
         assert!(!m.i.is_empty() && m.i.len().is_multiple_of(3), "{what}");
@@ -544,32 +905,50 @@ mod tests {
 
     #[test]
     fn meshes_are_sound() {
-        for raised in [false, true] {
-            check(&shell(raised), "shell");
-            check(&trim(raised), "trim");
+        for b in Body::ALL {
+            for raised in [false, true] {
+                check(&shell(b, raised), b.name());
+                check(&trim(b, raised), b.name());
+            }
         }
         check(&wheel(), "wheel");
-        for c in &FLEET {
-            check(&cabin(c), c.name);
-            for p in places(c.layout) {
+        for l in Layout::ALL {
+            check(&cabin(l, Body::Tourer, 0xffffff), l.key());
+            for p in places(l, Body::Tourer) {
                 check(&place(&p), &p.label);
             }
         }
         let font = ttf_parser::Face::parse(crate::FONT, 0).unwrap();
-        for c in &FLEET {
-            let (l, w) = letters(&font, c.name, 11.0, 2.2);
-            assert_eq!(l.len(), c.name.len());
+        for name in ["ORION", "ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ0", "123456789"] {
+            let (l, w) = letters(&font, name, 11.0, 2.2);
+            assert_eq!(l.len(), name.len());
             assert!(w > 5.0);
-            l.iter().for_each(|(m, _)| check(m, c.name));
+            l.iter().for_each(|(m, _)| check(m, name));
         }
     }
 
     #[test]
     fn cabin_stays_inside_the_shell() {
-        for c in &FLEET {
-            for v in cabin(c).v.chunks(10) {
-                assert!(v[2].abs() < HALF_WID && v[0].abs() < HALF_LEN, "{} at {:?}", c.name, &v[..3]);
-                assert!(v[1] < roof(v[0], c.layout.raised()), "{} pokes through the roof at {:?}", c.name, &v[..3]);
+        for (b, l) in Body::ALL.into_iter().flat_map(|b| Layout::ALL.map(|l| (b, l))).filter(|(b, l)| b.fits(*l)) {
+            for v in cabin(l, b, 0xffffff).v.chunks(10) {
+                assert!(v[2].abs() < HALF_WID && v[0] < NOSE && v[0] > b.tail(), "{b:?} {l:?} at {:?}", &v[..3]);
+                assert!(v[1] < roof(v[0], b, l.raised()), "{b:?} {l:?} pokes through the roof at {:?}", &v[..3]);
+            }
+        }
+    }
+
+    /// Seen from above, no part of the skin may fold back over itself, and the wheels sit under the body.
+    #[test]
+    fn bodies_are_well_shaped() {
+        for b in Body::ALL {
+            let s = shape(b);
+            assert!(s.axles[2] - WHEEL_R > b.tail() + 0.8 && s.axles[1] >= s.axles[2], "{b:?} axles");
+            assert!(1.5 * s.rake / 1.1 < 1.0, "{b:?} nose folds");
+            // the name keeps clear of the wheel arches and the glass
+            let foot = s.sign[2] > 1.15 || (s.sign[0] > s.axles[1] + 0.64 && s.sign[0] + s.sign[1] < s.axles[0] - 0.64);
+            assert!(foot && s.sign[2] + s.sign[1] * 0.102 < s.glass[0] - 0.09, "{b:?} name");
+            for r in [false, true] {
+                assert!(s.glass[1].max(s.glass[3]) + raise(r) + 0.1 < roof(-1.0, b, r) - s.edge * 0.5, "{b:?} glass meets the roof");
             }
         }
     }

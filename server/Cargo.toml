@@ -1,0 +1,22 @@
+[package]
+name = "moonberth-server"
+description = "Moonberth's API: accounts, agencies, trips, bookings, UPI payments and live tracking"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+argon2 = { version = "0.5", features = ["std"] }
+axum = "0.8"
+moonberth-shared = { path = "../shared", features = ["sql"] }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "migrate"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "signal"] }
+tower-http = { version = "0.6", features = ["fs", "compression-gzip", "set-header"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

@@ -36,7 +36,7 @@ void main(){ vec2 p=vec2(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1.); vUv=p*.5
 pub const BACK_FS: &str = r#"
 in vec2 vUv; out vec4 o;
 uniform mat4 uInv; uniform vec3 uEye; uniform mat4 uShadowM; uniform sampler2DShadow uShadow;
-uniform vec4 uCars[2];      // x offset, present, -, -
+uniform vec4 uCars[2];      // middle, present, turned by, half length
 uniform vec4 uName;         // centre x,z of the letters, half width, how far they are up
 uniform vec2 uNameDir;
 float boxd(vec2 p, vec2 b){ vec2 q=abs(p)-b; return length(max(q,0.))+min(max(q.x,q.y),0.); }
@@ -78,7 +78,8 @@ void main(){
     }
     float ao=1.;
     for(int i=0;i<2;i++) if(uCars[i].y>.5){
-      float b=boxd(p.xz-vec2(uCars[i].x,0.),vec2(7.1,1.05));
+      vec2 r=p.xz-vec2(uCars[i].x,0.); float a=cos(uCars[i].z), e=sin(uCars[i].z);
+      float b=boxd(vec2(r.x*a-r.y*e,r.x*e+r.y*a),vec2(uCars[i].w,1.05));
       ao*=1.-.88*exp(-max(b+.25,0.)*1.7);
     }
     vec2 r=p.xz-uName.xy; vec2 l=vec2(dot(r,uNameDir),dot(r,vec2(-uNameDir.y,uNameDir.x)));
@@ -112,7 +113,7 @@ void main(){
 /// Shared by the body and everything else: sun with shadow, sky from all sides, a clear coat.
 pub const LIGHT: &str = r#"
 in vec3 vW,vN,vL; in vec4 vC; flat in vec4 vI; out vec4 o;
-uniform vec3 uEye; uniform float uClip; uniform float uInside; uniform float uCarX; uniform float uAisle;
+uniform vec3 uEye; uniform float uClip; uniform float uInside; uniform float uTurn; uniform float uAisle;
 uniform mat4 uShadowM; uniform sampler2DShadow uShadow; uniform vec3 uFabric,uAccent;
 float shadow(vec3 p,vec3 n){
   vec4 s=uShadowM*vec4(p+n*.05,1.);
@@ -140,7 +141,9 @@ vec3 paint(vec3 base,float rough,float metal,vec3 n,vec3 v,float lit){
   return c;
 }
 vec3 indoors(vec3 base,float gloss,vec3 n,vec3 v,float lit){
-  vec3 p=vec3(vW.x-uCarX,vW.yz); vec3 c=vec3(.23,.19,.17)*(.72+.28*n.y);
+  // the lamps turn with the bus, the sun doesn't
+  float sun=max(dot(n,uSun),0.), k=cos(uTurn), s=sin(uTurn); mat3 back=mat3(k,0.,s, 0.,1.,0., -s,0.,k); n=back*n; v=back*v;
+  vec3 p=vL; vec3 c=vec3(.23,.19,.17)*(.72+.28*n.y);
   for(int i=0;i<4;i++){
     vec3 l=vec3(-4.9+float(i)*3.0,3.25,uAisle)-p; float d2=dot(l,l); l*=inversesqrt(d2);
     c+=vec3(1.0,.74,.50)*(.25+.75*max(dot(n,l),0.))/(1.+d2*.85);
@@ -148,7 +151,7 @@ vec3 indoors(vec3 base,float gloss,vec3 n,vec3 v,float lit){
   }
   // dusk through the windows
   c+=vec3(.36,.33,.36)*(.5+.5*abs(n.z))*smoothstep(1.7,2.5,p.y)*.55;
-  c+=vec3(1.5,.92,.48)*max(dot(n,uSun),0.)*lit;
+  c+=vec3(1.5,.92,.48)*sun*lit;
   return base*c*mix(.42,1.15,uInside);
 }
 "#;
@@ -193,28 +196,45 @@ void main(){
 pub const SHELL_FS: &str = r#"
 uniform int uPart;        // 0 body, 1 door
 uniform int uGlass;       // 0 solid pass, 1 glass pass, 2 shadow
-uniform float uRaise; uniform vec3 uPaint,uDark; uniform sampler2D uText; uniform float uLamps;
+uniform vec3 uPaint,uDark; uniform sampler2D uText; uniform float uLamps;
+// the model: see `Shape` in mesh.rs
+uniform vec3 uAxles,uSign; uniform vec4 uPanes; uniform vec2 uPane; uniform float uTail,uHead; uniform int uFace,uArt;
 float line(float d,float w){ float f=fwidth(d); return 1.-smoothstep(w-f,w+f,abs(d)); }
 float below(float d){ float f=fwidth(d)+1e-5; return 1.-smoothstep(-f,f,d); }
+float row(float y,float a,float b){ return max(a-y,y-b); }
 void main(){
   if(vW.y>uClip) discard;
   vec3 p=vL; float x0=vC.x, nose=vC.z; float az=abs(p.z);
-  float sill=1.93, top=2.98+uRaise;
+  bool two=uPanes.w>0.; float sill=uPanes.x, top=two?uPanes.w:uPanes.y;
   bool side=az>1.04;
   bool door=side&&p.z>0.&&x0>5.18&&x0<6.32&&p.y<3.02;
   if((uPart==1)!=door) discard;
-  for(int i=0;i<3;i++){ float ax=i==0?4.05:(i==1?-3.55:-4.95); if(az>.8&&length(p.xy-vec2(ax,.50))<.64) discard; }
+  for(int i=0;i<3;i++) if(az>.8&&length(p.xy-vec2(uAxles[i],.50))<.64) discard;
   // --- where the glass is
   float g=0.; float frame=0.;
   if(door){
     vec2 q=abs(vec2(x0-5.75,p.y-1.72)); float e=max(q.x-.44,q.y-1.12); g=below(e)*(1.-line(p.y-1.25,.03)); frame=1.;
   } else if(side&&x0<5.0){
-    float e=max(abs(x0+1.0)-5.86,max(sill-p.y,p.y-top)); g=below(e); frame=below(e-.11);
-    float k=(x0+6.86)/1.955; float pl=abs(fract(k+.5)-.5)*1.955; g*=1.-(1.-smoothstep(.022,.022+fwidth(x0)+.004,pl));
+    float r=row(p.y,uPanes.x,uPanes.y); if(two) r=min(r,row(p.y,uPanes.z,uPanes.w));
+    float e=max(row(x0,uTail+.59,4.86),r);
+    // whole windows only: stretch them to fill the side
+    float span=4.27-uTail, w=span/max(1.,floor(span/uPane.x+.5)); float post=abs(fract((4.86-x0)/w+.5)-.5)*w;
+    float d=max(e,uPane.y-post); g=below(d); frame=below(uPane.y>.04?d-.028:e-.11);
   } else if(nose>.02||x0>6.55){
-    float e=max(max(1.50-p.y,p.y-(3.02+uRaise)),az-1.13); g=below(e)*step(6.6,x0); frame=below(max(1.36-p.y,p.y-(3.42+uRaise)));
-  } else if(x0>5.0){ if(p.z<0.) g=below(max(abs(x0-5.78)-.60,max(1.80-p.y,p.y-2.95))); frame=below(max(1.62-p.y+(x0-5.)*.20,p.y-top-.11)); }
-  else if(x0<-7.2){ float e=max(max(2.25-p.y,p.y-top+.1),az-.95); g=below(e); frame=below(e-.07); }
+    float e;
+    if(uFace==1){ e=max(max(row(p.y,1.62,uHead-.52),az-1.10),.022-az); frame=below(e-.03); }
+    else {
+      e=uFace==3?min(row(p.y,1.42,2.72),row(p.y,3.04,uHead-.48)):row(p.y,uFace==2?1.30:1.50,uHead-.48);
+      e=max(e,az-1.13); frame=below(row(p.y,uFace==2?1.18:1.36,uHead-.08));
+    }
+    g=below(e)*step(6.6,x0);
+  } else if(x0>5.0){
+    float d=max(abs(x0-5.78)-.60,row(p.y,1.80,2.95)); if(p.z<0.) g=below(d);
+    if(uFace==1) frame=p.z<0.?below(d-.028):0.;
+    else frame=below(max(1.62-p.y+(x0-5.)*.20,p.y-top-.11));
+    if(uFace==3) g=max(g,below(max(abs(x0-5.75)-.70,row(p.y,3.06,uPanes.w))));
+  }
+  else if(x0<uTail+.25){ float e=max(row(p.y,2.25,top-.1),az-.95); g=below(e); frame=below(e-.07); }
   bool glass=g>.5;
   if(uGlass==2){ if(glass) discard; o=vec4(1.); return; }
   if((uGlass==1)!=glass) discard;
@@ -227,17 +247,31 @@ void main(){
     o=vec4(c+vec3(.010,.011,.014)*.5,nose>.3?.26:.42); return;
   }
   if(inside){ vec3 b=door||frame>.5?vec3(.05):vec3(.72,.62,.53); o=vec4(indoors(b,.1,-n,v,shadow(vW,-n)),1.); return; }
-  // --- paint: a dark body with a bright sweep rising to the back, and a pinstripe on its edge
-  float t=(x0+7.45)/14.9; float e=p.y-(.86+1.02*(1.-t)*(1.-t));
-  vec3 b=mix(uDark,uPaint,below(e));
+  // --- paint: six patterns, all dark behind the name so it can be read
+  float high=uSign.y*.102, name=uSign.z+high+.07, t=(x0-uTail)/(7.45-uTail), stripe=0.;
+  vec3 b, lid=uPaint;
+  if(uArt==1){ // a wave along the skirt, bright tail
+    float e=p.y-(uSign.z-.16+.10*sin(x0*.75+.4))-2.2*smoothstep(.16,.0,t); b=mix(uDark,uPaint,below(e)); stripe=line(e-.06,.024);
+  } else if(uArt==2){ // slanted blocks
+    float s=x0-p.y*.75-uSign.x+2.1; b=mix(uDark,uPaint,below(s)); stripe=max(line(s-.24,.07),line(s-.52,.035));
+  } else if(uArt==3){ // bright, with a dark scoop at the front
+    float e=p.y-name-.08+1.5*smoothstep(uSign.x-.1,uSign.x-1.9,x0); b=mix(uPaint,uDark,below(e)); stripe=line(e-.05,.026);
+  } else if(uArt==4){ // a belt and a cream roof
+    float e=row(p.y,uSign.z-.07,name); b=mix(uPaint,uDark,below(e)); stripe=line(e-.035,.02); lid=vec3(.70,.66,.56);
+  } else if(uArt==5){ // dark below, arrows at the back
+    b=mix(uPaint,uDark,below(p.y-name)); stripe=line(p.y-name-.04,.02);
+    float k=fract((x0-abs(p.y-uSign.z-high*.5)*.7)/.46); stripe=max(stripe,step(k,.42)*below(p.y-name)*step(uSign.z-.07,p.y)*step(x0,min(uAxles.z+.55,uSign.x-.35)));
+  } else { // a bright sweep rising to the back
+    float e=p.y-(.86+1.02*(1.-t)*(1.-t)); b=mix(uDark,uPaint,below(e)); stripe=line(e-.045,.022); lid=mix(uDark,uPaint,.42);
+  }
   float roof=smoothstep(-.05,.05,p.y-top-.16);
-  b=mix(b,mix(uDark,uPaint,.42),roof*(1.-frame));
-  b=mix(b,uAccent,line(e-.045,.022)*(1.-roof));
+  b=mix(b,lid,roof*(1.-frame));
+  b=mix(b,uAccent,stripe*(1.-roof));
   float rough=.2, metal=.25;
   // panel gaps
-  if(side&&!door&&p.y<sill){ float k=fract((x0+7.05)/1.42)*1.42; b*=1.-.6*line(k-.7,.006); b*=1.-.55*line(p.y-1.22,.005)*step(x0,4.9); }
+  if(side&&!door&&p.y<sill){ float k=fract((x0+7.05)/1.42)*1.42; b*=1.-.6*line(k-.7,.006); b*=1.-.55*line(p.y-uSign.z+.08,.005)*step(x0,4.9); }
   if(side&&!door){ // the operator's name, read left to right on both sides
-    vec2 u=vec2(p.z>0.?x0+1.75:3.35-x0,p.y-1.30)/vec2(5.1,.52);
+    vec2 u=vec2(p.z>0.?x0-uSign.x:uSign.x+uSign.y-x0,p.y-uSign.z)/vec2(uSign.y,high);
     if(all(greaterThan(u,vec2(0.)))&&all(lessThan(u,vec2(1.)))){ vec4 s=texture(uText,vec2(u.x,u.y*.5)); b=mix(b,s.rgb/max(s.a,.001),s.a); rough=.35; metal=0.; }
   }
   if(frame>.5){ b=vec3(.012,.012,.014); rough=.12; metal=0.; }
@@ -246,19 +280,30 @@ void main(){
   vec3 glow=vec3(0.);
   if(nose>.02||x0>7.0){
     if(p.y<.80&&az<.86&&p.y>.46) { b=vec3(.018)*(1.+step(.5,fract(p.y*14.))); rough=.4; }
-    // headlamps with a running light above
-    vec2 q=vec2(az-.93,p.y-1.02-(az-.93)*.30); float lamp=below(max(abs(q.x)-.25,abs(q.y)-.095));
-    b=mix(b,vec3(.03),lamp); if(lamp>.5) rough=.1;
-    float beam=smoothstep(.075,.03,length(vec2(abs(q.x)-.11,q.y)));
-    glow+=vec3(1.,.93,.80)*(beam*3.2+line(q.y-.075,.012)*lamp*2.6)*uLamps;
+    vec3 white=vec3(1.,.93,.80)*uLamps;
+    if(uFace==1){ // grille, round lamps, a box for the route board
+      if(az<.62&&p.y>.80&&p.y<1.34){ float s=step(.45,fract(p.y*13.)); b=mix(vec3(.02),vec3(.60),s); rough=.25; metal=.9*s; }
+      float r=length(vec2(az-.90,p.y-1.02)); if(r<.185){ b=vec3(.62); rough=.18; metal=.9; }
+      glow+=white*(smoothstep(.15,.06,r)*3.0); float r2=length(vec2(az-.90,p.y-.72)); if(r2<.075) glow+=vec3(1.,.42,.06)*1.1;
+      if(max(az-1.02,row(p.y,uHead-.46,uHead-.13))<0.){ b=vec3(.012); rough=.3; metal=0.; }
+    } else if(uFace==2){ // one line of light from side to side
+      glow+=white*line(p.y-1.09,.016)*3.0;
+      vec2 q=vec2(az-.92,p.y-.94); float lamp=below(max(abs(q.x)-.27,abs(q.y)-.06)); b=mix(b,vec3(.03),lamp);
+      glow+=white*lamp*step(.35,fract(q.x*7.5))*2.4;
+    } else { // slanted lamps with a running light above
+      vec2 q=vec2(az-.93,p.y-1.02-(az-.93)*.30); float lamp=below(max(abs(q.x)-.25,abs(q.y)-.095));
+      b=mix(b,vec3(.03),lamp); if(lamp>.5) rough=.1;
+      float beam=smoothstep(.075,.03,length(vec2(abs(q.x)-.11,q.y)));
+      glow+=white*(beam*3.2+line(q.y-.075,.012)*lamp*2.6);
+    }
     // route board
-    vec2 u=vec2(.5-p.z/1.9,(p.y-(3.07+uRaise))/.27);
+    vec2 u=vec2(.5-p.z/1.9,(p.y-(uFace==3?2.745:uHead-.43))/.27);
     if(all(greaterThan(u,vec2(0.)))&&all(lessThan(u,vec2(1.)))){ vec4 s=texture(uText,vec2(u.x,.5+u.y*.5)); glow+=s.rgb*s.a*2.4; }
     // number plate
     vec2 pl=abs(vec2(p.z,p.y-.62)); if(pl.x<.26&&pl.y<.06){ b=vec3(.62); rough=.5; b*=1.-.8*step(pl.y,.03)*step(.4,fract(p.z*19.))*step(pl.x,.21); }
   }
-  if(x0<-7.3){
-    float lamp=below(max(abs(az-1.0)-.09,abs(p.y-1.35)-.33)); glow+=vec3(1.,.05,.03)*lamp*1.3;
+  if(x0<uTail+.15){
+    float lamp=uArt==2?line(p.y-1.72,.035)*step(az,1.12):below(max(abs(az-1.0)-.09,abs(p.y-1.35)-.33)); glow+=vec3(1.,.05,.03)*lamp*1.3;
     vec2 pl=abs(vec2(p.z,p.y-.75)); if(pl.x<.26&&pl.y<.06){ b=vec3(.5,.42,.08); }
   }
   b*=.55+.45*smoothstep(.3,1.1,p.y);

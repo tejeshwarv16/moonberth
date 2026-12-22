@@ -1,0 +1,13 @@
+[package]
+name = "moonberth-shared"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[features]
+# the server reads these types straight out of the database
+sql = ["dep:sqlx"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+sqlx = { version = "0.8", default-features = false, features = ["macros", "sqlite"], optional = true }

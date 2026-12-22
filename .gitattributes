@@ -1,0 +1,2 @@
+# sqlx compares the exact bytes of applied migrations
+server/migrations/*.sql text eol=lf
