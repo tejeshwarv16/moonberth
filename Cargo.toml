@@ -1,0 +1,33 @@
+[package]
+name = "moonberth"
+description = "3D overnight-coach seat booking in Rust, WebAssembly and WebGL 2"
+repository = "https://github.com/tejeshwarv16/moonberth"
+publish = false
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bytemuck = "1"
+console_error_panic_hook = "0.1"
+earcutr = "0.5"
+glam = { version = "0.34", features = ["bytemuck"] }
+js-sys = "0.3"
+leptos = { version = "0.8", features = ["csr"] }
+qrcode = { version = "0.15", default-features = false }
+ttf-parser = "0.25"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+  "CanvasRenderingContext2d", "Document", "DomTokenList", "Element", "MouseEvent", "Performance", "TextMetrics", "Window", "CssStyleDeclaration", "DomRect", "FontFaceSet", "HtmlCanvasElement", "HtmlElement", "MediaQueryList",
+  "PointerEvent", "Storage", "WebGl2RenderingContext", "WebGlBuffer", "WebGlFramebuffer", "WebGlProgram",
+  "WebGlRenderbuffer", "WebGlShader", "WebGlTexture", "WebGlUniformLocation", "WebGlVertexArrayObject", "WheelEvent",
+] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

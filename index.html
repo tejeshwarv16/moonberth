@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0806" />
+  <meta name="description" content="Pick an overnight coach, step inside, sit in your seat and book it, all in 3D." />
+  <title>Moonberth · Book your overnight coach in 3D</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a2a60'/%3E%3Cpath d='M5 10h19l4 7v5H5z' fill='%23a8e3ff'/%3E%3Ccircle cx='11' cy='23' r='3' fill='%23fff'/%3E%3Ccircle cx='22' cy='23' r='3' fill='%23fff'/%3E%3C/svg%3E" />
+  <link data-trunk rel="css" href="style.css" />
+  <link data-trunk rel="copy-dir" href="assets/fonts" />
+  <link data-trunk rel="rust" data-wasm-opt="z" />
+</head>
+<body>
+  <!-- The mark is drawn once here; the loader and the bar both point at it. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="mark" viewBox="0 0 132 64">
+      <path fill="var(--m1)" d="M44 12Q46 5 55 4.500L104 2q9-.3 13 6.500l9 17q3 6 3 12v9q0 6-6 6h-5a9.500 9.500 0 0 0-19 0H78l2-6h16q5-7 13-7 8 0 12 6V38l-2-7H84l-2-6h31l-7-13q-2-4-7-4L58 10.500q-5 .3-6 4z" />
+      <path fill="var(--m2)" d="M86 12.500l13-.6q3 0 4.500 2.600l3 5.500H85z" />
+      <circle cx="108.500" cy="53" r="6.500" fill="var(--m1)" />
+      <path class="lamp" fill="var(--m3)" d="M117 39h10l1 3h-10z" />
+      <path fill="var(--m1)" d="M47 13A23 23 0 1 0 62 49 19 19 0 1 1 47 13z" />
+      <circle cx="53" cy="29" r="2.600" fill="var(--m3)" />
+    </symbol>
+  </svg>
+  <div id="loader" role="status" aria-label="Loading">
+    <div class="drive">
+      <svg id="load-mark" viewBox="0 0 132 64"><use href="#mark" /></svg>
+      <p><b id="load-one">MOONBERTH</b> <b id="load-two">COACHES</b></p>
+      <i class="streaks"></i>
+    </div>
+  </div>
+  <noscript>This page needs JavaScript and WebAssembly.</noscript>
+</body>
+</html>
