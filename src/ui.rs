@@ -1,7 +1,9 @@
 //! The page over the 3D: bar, showroom card, seat tray, boarding pass, checkout and ticket.
 
-use crate::data::{self, Bill, FLEET, ROUTES, rupees};
-use crate::{App, Stage, scene};
+use crate::api::{self, Ui};
+use crate::data::{self, Bill, Booking, DAY, MONTH, NewBooking, Role, Route, Seat, Trip, WEEK, rupees};
+use crate::pages::Account;
+use crate::{App, Sort, Stage, scene};
 use leptos::{ev, html, prelude::*};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -10,7 +12,7 @@ use wasm_bindgen::JsCast;
 fn app() -> App {
     expect_context()
 }
-fn by_id(id: &str) -> Option<web_sys::HtmlElement> {
+pub fn by_id(id: &str) -> Option<web_sys::HtmlElement> {
     document().get_element_by_id(id)?.dyn_into().ok()
 }
 fn calm() -> bool {
@@ -61,7 +63,7 @@ pub fn lift_loader() {
 
 /// A number that rolls to its new value.
 #[component]
-fn Roll(#[prop(into)] value: Signal<i64>, #[prop(optional)] money: bool) -> impl IntoView {
+pub fn Roll(#[prop(into)] value: Signal<i64>, #[prop(optional)] money: bool) -> impl IntoView {
     let shown = RwSignal::new(value.get_untracked() * 6 / 10);
     let run = StoredValue::new(0u32);
     Effect::new(move |_| {
@@ -87,20 +89,22 @@ fn Roll(#[prop(into)] value: Signal<i64>, #[prop(optional)] money: bool) -> impl
 }
 
 #[component]
-fn Icon(d: &'static str) -> impl IntoView {
+pub fn Icon(d: &'static str) -> impl IntoView {
     view! { <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d=d /></svg> }
 }
-const RIGHT: &str = "M5 12h14M13 6l6 6-6 6";
-const LEFT: &str = "M19 12H5M11 6l-6 6 6 6";
-const SWAP: &str = "M4 9h15M15 5l4 4M20 15H5M9 19l-4-4";
+pub const RIGHT: &str = "M5 12h14M13 6l6 6-6 6";
+pub const LEFT: &str = "M19 12H5M11 6l-6 6 6 6";
+pub const SWAP: &str = "M4 9h15M15 5l4 4M20 15H5M9 19l-4-4";
 const DOWN: &str = "M6 9l6 6 6-6";
-const HELP: &str = "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.7.3-1 .8-1 1.6M12 16.6v.1";
-const USER: &str = "M12 11.5a3.8 3.8 0 1 0 0-7.6 3.8 3.8 0 0 0 0 7.6zM5 20c.6-3.6 3.400-5.500 7-5.500s6.400 1.900 7 5.500";
-const LOCK: &str = "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3";
-const PLUS: &str = "M12 5v14M5 12h14";
-const CHECK: &str = "M5 12.500l4.500 4.500L19 7.500";
-const SAVE: &str = "M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14";
-const DATE: &str = "M4 6h16v14H4zM4 10.500h16M8.500 3.500v4M15.500 3.500v4";
+pub const USER: &str = "M12 11.5a3.8 3.8 0 1 0 0-7.6 3.8 3.8 0 0 0 0 7.6zM5 20c.6-3.6 3.400-5.500 7-5.500s6.400 1.900 7 5.500";
+pub const LOCK: &str = "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3";
+pub const PLUS: &str = "M12 5v14M5 12h14";
+pub const CHECK: &str = "M5 12.500l4.500 4.500L19 7.500";
+pub const SAVE: &str = "M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14";
+pub const PIN: &str = "M12 21s7-6.200 7-11.500a7 7 0 1 0-14 0C5 14.800 12 21 12 21zM12 12a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z";
+pub const CALL: &str = "M6 3.500h3.200l1.600 4.300-2.100 1.500a12 12 0 0 0 5.900 5.900l1.500-2.100 4.300 1.600V18a2.500 2.500 0 0 1-2.700 2.500A16 16 0 0 1 3.500 6.200 2.500 2.500 0 0 1 6 3.500z";
+pub const LIST: &str = "M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1";
+pub const DATE: &str = "M4 6h16v14H4zM4 10.500h16M8.500 3.500v4M15.500 3.500v4";
 
 #[component]
 fn Bars(text: String, count: usize) -> impl IntoView {
@@ -116,22 +120,34 @@ fn Bars(text: String, count: usize) -> impl IntoView {
     view! { <svg class="bars" viewBox=format!("0 0 {x} 30") preserveAspectRatio="none" aria-hidden="true">{bars}</svg> }
 }
 
-/// Departure and arrival for the current trip: ("21:30", "07:45", days later, "10h 15m").
-fn times(a: App) -> (String, String, i32, String) {
-    let c = &FLEET[a.coach.get()];
-    let d = data::duration(a.coach.get(), a.route.get());
-    let (arrive, days) = data::clock((c.depart + d) as i32);
-    (data::clock(c.depart as i32).0, arrive, days, data::span(d))
+fn here(a: App) -> Option<Route> {
+    a.routes.with(|r| r.get(a.route.get()).cloned())
 }
-fn night_label(a: App) -> String {
-    a.nights.with_value(|n| {
-        let n = &n[a.night.get()];
-        format!("{}, {} {}", n.week, n.day, n.month)
-    })
+/// "Tonight", "Tomorrow" or the date.
+fn when(a: App) -> String {
+    match a.night.get() {
+        0 => "Today · ",
+        1 => "Tomorrow · ",
+        _ => "",
+    }
+    .to_string()
+        + &data::nice_date(a.day())
 }
-fn theme(a: App) -> String {
-    let c = FLEET[a.coach.get()].css;
+pub fn colours(t: &Trip) -> String {
+    let c = t.paint().css;
     format!("--c1:{};--c2:{};--soft:{};--dot:{}", c[0], c[1], c[2], c[3])
+}
+pub fn stars(t: &Trip) -> String {
+    match t.rating {
+        Some(r) => format!("★ {r:.1} ({})", t.reviews),
+        None => "New".into(),
+    }
+}
+fn plus(days: i64) -> Option<String> {
+    (days > 0).then(|| format!("+{days}"))
+}
+fn meter(t: &Trip, left: i64) -> String {
+    format!("width:{}%", left * 100 / t.total().max(1))
 }
 
 // -------------------------------------------------------------------- page
@@ -143,6 +159,7 @@ pub fn Page() -> impl IntoView {
     canvas.on_load(move |c| {
         leptos::task::spawn_local(async move {
             // the livery and the route board are drawn with the display face, so wait for it
+            a.begin().await;
             let face = document().fonts().load("64px Anton");
             let _ = wasm_bindgen_futures::JsFuture::from(face).await;
             if let Err(e) = scene::Scene::start(c, a) {
@@ -153,6 +170,7 @@ pub fn Page() -> impl IntoView {
         });
     });
 
+    leptos::task::spawn_local(async move { a.ui.look().await });
     let last_wheel = StoredValue::new(0.0f64);
     let wheel = move |e: ev::WheelEvent| match a.stage.get_untracked() {
         Stage::Showroom => {
@@ -166,7 +184,10 @@ pub fn Page() -> impl IntoView {
         _ => {}
     };
     let keys = window_event_listener(ev::keydown, move |e| {
-        let typing = e.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()).is_some_and(|t| t.tag_name() == "INPUT");
+        let typing = e
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
+            .is_some_and(|t| ["INPUT", "SELECT"].contains(&t.tag_name().as_str()));
         if typing {
             return;
         }
@@ -182,19 +203,8 @@ pub fn Page() -> impl IntoView {
     on_cleanup(move || keys.remove());
 
     view! {
-        <canvas
-            id="scene" node_ref=canvas aria-hidden="true"
-            on:wheel=wheel
-            on:pointerdown=move |e| {
-                let _ = canvas.get_untracked().map(|c| c.set_pointer_capture(e.pointer_id()));
-                scene::with(|s| s.pointer_down(e.offset_x() as f64, e.offset_y() as f64));
-            }
-            on:pointermove=move |e| scene::with(|s| s.pointer_move(e.offset_x() as f64, e.offset_y() as f64, e.pointer_type() == "mouse"))
-            on:pointerup=move |e| scene::with(|s| s.pointer_up(e.offset_x() as f64, e.offset_y() as f64))
-            on:pointercancel=move |_| scene::with(|s| s.pointer_gone())
-            on:pointerleave=move |_| scene::with(|s| s.pointer_gone())
-        ></canvas>
-        <main class="ui" style=move || theme(a) data-stage=move || format!("{:?}", a.stage.get())>
+        <Canvas canvas on:wheel=wheel />
+        <main class="ui" style=move || a.now.with(colours) data-stage=move || format!("{:?}", a.stage.get())>
             <Bar />
             <Show when=move || a.no_3d.get()>
                 <p class="note">"This browser can't show the 3D view (WebGL 2 is off), but you can still book from the seat map."</p>
@@ -203,14 +213,48 @@ pub fn Page() -> impl IntoView {
                 Stage::Showroom => view! { <Showroom /> }.into_any(),
                 Stage::Cabin => view! { <Cabin /> }.into_any(),
                 Stage::Seat => view! { <Pass /> }.into_any(),
-                Stage::Checkout | Stage::Paying => ().into_any(),
                 _ => ().into_any(),
             }}
-            <Booking />
+            <Buy />
             <Tip />
-            <div class="toast" class:on=move || a.toast.get().is_some() role="status">{move || a.toast.get()}</div>
+            <Toast />
         </main>
         <div class="dip" class:on=move || a.dip.get()></div>
+    }
+}
+
+#[component]
+pub fn Toast() -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    view! { <div class="toast" class:on=move || ui.toast.get().is_some() role="status">{move || ui.toast.get()}</div> }
+}
+
+#[component]
+pub fn Logo() -> impl IntoView {
+    view! {
+        <a class="logo pill" href="/" aria-label="Moonberth, home">
+            <svg id="nav-mark" viewBox="0 0 132 64"><use href="#mark" /></svg>
+            <span class="words"><b id="nav-one">"MOONBERTH"</b><b id="nav-two">"TICKETS"</b></span>
+        </a>
+    }
+}
+
+/// My trips or the console, and the account.
+#[component]
+pub fn Links() -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    move || match ui.me.get() {
+        Some(me) if me.role == Role::Customer => view! {
+            <a class="pill mine" href="/trips">"My trips"</a>
+            <a class="pill round" href="/login" aria-label=format!("Account: {}", me.name)><Icon d=USER /></a>
+        }
+        .into_any(),
+        Some(me) => view! {
+            <a class="pill" href="/console">{if me.role == Role::Admin { "Admin" } else { "Console" }}</a>
+            <a class="pill round" href="/login" aria-label=format!("Account: {}", me.name)><Icon d=USER /></a>
+        }
+        .into_any(),
+        None => view! { <a class="pill" href="/login"><Icon d=USER />"Sign in"</a> }.into_any(),
     }
 }
 
@@ -225,27 +269,19 @@ fn Bar() -> impl IntoView {
             open.set(false)
         }
     });
-    let soon = move |_| a.say("This is a demo: accounts and saved trips aren't part of it.");
     view! {
         <header id="bar" class="bar">
-            <div class="logo pill" aria-label="Moonberth Coaches" role="img">
-                <svg id="nav-mark" viewBox="0 0 132 64"><use href="#mark" /></svg>
-                <span class="words"><b id="nav-one">"MOONBERTH"</b><b id="nav-two">"COACHES"</b></span>
-            </div>
+            <Logo />
             <Show when=inside>
-                <button class="pill back" on:click=move |_| a.dip_to(Stage::Showroom, None)><Icon d=LEFT /><span>"All coaches"</span></button>
-                <div class="pill which"><b>{move || FLEET[a.coach.get()].name}</b><span>{move || FLEET[a.coach.get()].kind}</span></div>
+                <button class="pill back" on:click=move |_| a.dip_to(Stage::Showroom, None)><Icon d=LEFT /><span>"All buses"</span></button>
+                <div class="pill which"><b>{move || a.now.with(|t| t.name.clone())}</b><span>{move || a.now.with(|t| t.agency.clone())}</span></div>
             </Show>
             <Show when=idle>
                 <button class="pill trip" aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|o| *o = !*o)>
-                    <span>{move || ROUTES[a.route.get()].from.1}</span><Icon d=SWAP /><span>{move || ROUTES[a.route.get()].to.1}</span>
-                    <em>{move || match a.night.get() { 0 => "Tonight · ", 1 => "Tomorrow · ", _ => "" }}{move || night_label(a)}<Icon d=DOWN /></em>
+                    <span>{move || here(a).map(|r| r.from_name)}</span><Icon d=RIGHT /><span>{move || here(a).map(|r| r.to_name)}</span>
+                    <em>{move || when(a)}<Icon d=DOWN /></em>
                 </button>
-                <nav class="more">
-                    <button class="pill mine" on:click=soon>"My trips"</button>
-                    <button class="pill round" aria-label="Help" on:click=move |_| a.say("Swipe to a coach, step inside, and tap a green seat.")><Icon d=HELP /></button>
-                    <button class="pill round" aria-label="Account" on:click=soon><Icon d=USER /></button>
-                </nav>
+                <nav class="more"><Links /></nav>
             </Show>
             <Show when=move || a.stage.get() == Stage::Cabin>
                 <div class="modes">
@@ -253,11 +289,11 @@ fn Bar() -> impl IntoView {
                         <button aria-pressed=move || (!a.top.get()).to_string() on:click=move |_| a.top.set(false)>"Walk inside"</button>
                         <button aria-pressed=move || a.top.get().to_string() on:click=move |_| a.top.set(true)>"Top view"</button>
                     </div>
-                    <Show when=move || FLEET[a.coach.get()].layout.raised()>
+                    <Show when=move || a.now.with(|t| t.layout.raised())>
                         <div class="pill seg">
                             {[0, 1].map(|d| view! {
                                 <button aria-pressed=move || (a.deck.get() == d).to_string() on:click=move |_| a.deck.set(d)>
-                                    {move || FLEET[a.coach.get()].layout.deck_names()[d]}
+                                    {move || a.now.with(|t| t.layout.deck_names()[d])}
                                 </button>
                             })}
                         </div>
@@ -267,70 +303,195 @@ fn Bar() -> impl IntoView {
         </header>
         <Show when=move || open.get() && idle()>
             <div class="scrim" on:click=move |_| open.set(false)></div>
-            <section class="picker card" aria-label="Choose a trip">
-                <h2 class="tag">"Where to?"</h2>
-                {ROUTES.iter().enumerate().map(|(i, r)| view! {
-                    <button class="route" aria-pressed=move || (a.route.get() == i).to_string() on:click=move |_| a.change_trip(i, a.night.get_untracked())>
-                        <b>{r.from.0}<i>"→"</i>{r.to.0}</b><span>{r.from.1}" → "{r.to.1}</span><small>{r.km}" km"</small>
-                    </button>
-                }).collect_view()}
-                <h2 class="tag">"When?"</h2>
-                <div class="nights">
-                    {a.nights.get_value().into_iter().enumerate().map(|(i, n)| view! {
-                        <button aria-pressed=move || (a.night.get() == i).to_string() on:click=move |_| { a.change_trip(a.route.get_untracked(), i); open.set(false) }>
-                            <small>{n.week}</small><b>{n.day}</b><small>{n.month}</small>
-                        </button>
-                    }).collect_view()}
-                </div>
-            </section>
+            <Picker open />
         </Show>
+    }
+}
+
+/// From, to and when.
+#[component]
+fn Picker(open: RwSignal<bool>) -> impl IntoView {
+    let a = app();
+    let mut cities: Vec<(String, String)> = a.routes.with_untracked(|r| r.iter().map(|r| (r.from.clone(), r.from_name.clone())).collect());
+    cities.sort_by(|a, b| a.1.cmp(&b.1));
+    cities.dedup();
+    let from = RwSignal::new(a.routes.with_untracked(|r| r.get(a.route.get_untracked()).map(|r| r.from.clone())).unwrap_or_default());
+    let swap = move |_| {
+        let back = a.routes.with_untracked(|v| {
+            let r = v.get(a.route.get_untracked())?;
+            v.iter().position(|b| b.from == r.to && b.to == r.from)
+        });
+        match back {
+            Some(i) => {
+                from.set(a.routes.with_untracked(|r| r[i].from.clone()));
+                a.change_trip(i, a.night.get_untracked());
+            }
+            None => a.say("Nobody runs that way back yet."),
+        }
+    };
+    let today = data::day_no(api::now());
+    view! {
+        <section class="picker card" aria-label="Choose a trip">
+            <h2 class="tag split">"Leaving from"<button class="chip" on:click=swap><Icon d=SWAP />"Swap"</button></h2>
+            <div class="who">{cities.into_iter().map(|(code, name)| {
+                let mine = code.clone();
+                view! { <button class="chip" aria-pressed=move || (from.get() == mine).to_string() on:click=move |_| {
+                    from.set(code.clone());
+                    // a new city brings its first road along, so a date on its own already searches from there
+                    if let Some(i) = a.routes.with_untracked(|v| v.iter().position(|r| r.from == code)) {
+                        a.change_trip(i, a.night.get_untracked())
+                    }
+                }>{name}</button> }
+            }).collect_view()}</div>
+            <h2 class="tag">"Going to"</h2>
+            {move || a.routes.with(|v| v.iter().enumerate().filter(|(_, r)| r.from == from.get()).map(|(i, r)| view! {
+                <button class="route" aria-pressed=move || (a.route.get() == i).to_string() on:click=move |_| a.change_trip(i, a.night.get_untracked())>
+                    <b>{r.from.clone()}<i>"→"</i>{r.to.clone()}</b><span>{r.to_name.clone()}</span><small>{r.km}" km"</small>
+                </button>
+            }).collect_view())}
+            <h2 class="tag">"When?"</h2>
+            <div class="nights">
+                {(0..7).map(|k| {
+                    let ts = (today + k) * DAY;
+                    let label = data::nice_date(ts);
+                    let (week, day) = label.split_once(", ").map(|(w, d)| (w.to_string(), d.to_string())).unwrap_or_default();
+                    let (day, month) = day.split_once(' ').map(|(d, m)| (d.to_string(), m.to_string())).unwrap_or_default();
+                    debug_assert!(WEEK.contains(&week.as_str()) && MONTH.contains(&month.as_str()));
+                    view! {
+                        <button aria-pressed=move || (a.night.get() == k).to_string() on:click=move |_| { a.change_trip(a.route.get_untracked(), k); open.set(false) }>
+                            <small>{week}</small><b>{day}</b><small>{month}</small>
+                        </button>
+                    }
+                }).collect_view()}
+            </div>
+        </section>
+    }
+}
+
+/// Every bus on this route and day, from every agency.
+#[component]
+fn Results(open: RwSignal<bool>) -> impl IntoView {
+    let a = app();
+    let chip = move |label: &'static str, on: Signal<bool>, act: Callback<()>| {
+        view! { <button class="chip" aria-pressed=move || on.get().to_string() on:click=move |_| act.run(())>{label}</button> }
+    };
+    let sort = move |label, s| chip(label, Signal::derive(move || a.sort.get() == s), Callback::new(move |()| a.sort.set(s)));
+    let beds = move |label, b| {
+        chip(
+            label,
+            Signal::derive(move || a.beds.get() == Some(b)),
+            Callback::new(move |()| a.beds.update(|v| *v = if *v == Some(b) { None } else { Some(b) })),
+        )
+    };
+    view! {
+        <div class="scrim" on:click=move |_| open.set(false)></div>
+        <section class="card sheet results" aria-label="Buses">
+            <header><div><p class="tag">{move || when(a)}</p><h1>{move || here(a).map(|r| format!("{} → ", r.from_name))}<i>{move || here(a).map(|r| r.to_name)}</i></h1></div>
+                <button class="pill" on:click=move |_| open.set(false)>"Close"</button></header>
+            <div class="scroll">
+                <div class="who">{sort("Earliest", Sort::Early)}{sort("Cheapest", Sort::Cheap)}{sort("Best rated", Sort::Loved)}{beds("Sleeper", true)}{beds("Seater", false)}</div>
+                <Show when=move || a.list.with(|l| l.is_empty())><p class="demo">{move || if a.found.get().is_none() { "Looking…" } else { "No buses like that on this day." }}</p></Show>
+                {move || a.list.get().into_iter().map(|t| {
+                    let id = t.id;
+                    view! {
+                        <button class="offer box" style=colours(&t) aria-pressed=move || (a.coach.get() == id).to_string()
+                            on:click=move |_| { open.set(false); a.show(id) }>
+                            <span class="who-runs"><b>{t.agency.clone()}</b><small>{t.name.clone()}" · "{t.body.name()}" · "{t.layout.kind()}</small></span>
+                            <span class="fee"><b>{rupees(t.from_price())}</b><small class="star">{stars(&t)}</small></span>
+                            <span class="hours"><b>{data::hhmm(t.depart_at)}</b><i>{data::span(t.minutes as u32)}</i><b>{data::hhmm(t.arrive_at())}<sup>{plus(t.later_days())}</sup></b></span>
+                            <small class="has">{t.has().collect::<Vec<_>>().join(" · ")}</small>
+                            <small class="left" class:few=t.left() < 10>{t.left()}" left"</small>
+                        </button>
+                    }
+                }).collect_view()}
+            </div>
+        </section>
+    }
+}
+
+/// Where the 3D is drawn, and the pointer that turns the bus or looks around.
+#[component]
+pub fn Canvas(canvas: NodeRef<leptos::html::Canvas>) -> impl IntoView {
+    view! {
+        <canvas
+            id="scene" node_ref=canvas aria-hidden="true"
+            on:pointerdown=move |e| {
+                let _ = canvas.get_untracked().map(|c| c.set_pointer_capture(e.pointer_id()));
+                scene::with(|s| s.pointer_down(e.offset_x() as f64, e.offset_y() as f64));
+            }
+            on:pointermove=move |e| scene::with(|s| s.pointer_move(e.offset_x() as f64, e.offset_y() as f64, e.pointer_type() == "mouse"))
+            on:pointerup=move |e| scene::with(|s| s.pointer_up(e.offset_x() as f64, e.offset_y() as f64))
+            on:pointercancel=move |_| scene::with(|s| s.pointer_gone())
+            on:pointerleave=move |_| scene::with(|s| s.pointer_gone())
+        ></canvas>
     }
 }
 
 #[component]
 fn Showroom() -> impl IntoView {
     let a = app();
-    let c = move || &FLEET[a.coach.get()];
-    let left = Signal::derive(move || a.booked.with(|b| b.iter().filter(|t| !**t).count() as i64));
-    let all = move || a.places.with(|p| p.len());
+    let all = RwSignal::new(false);
+    let t = move || a.now.get();
+    let left = Signal::derive(move || a.now.with(Trip::left));
+    let sale = move || a.coach.get() != 0;
+    let at = move || a.list.with(|l| l.iter().position(|t| t.id == a.coach.get()).map_or(0, |i| i + 1));
+    let count = move || a.list.with(|l| l.len());
     view! {
-        <p class="hint">"Drag · scroll · swipe"</p>
-        <button class="pill round arrow prev" aria-label="Previous coach" on:click=move |_| a.swipe(-1)><Icon d="M15 5l-7 7 7 7" /></button>
-        <button class="pill round arrow next" aria-label="Next coach" on:click=move |_| a.swipe(1)><Icon d="M9 5l7 7-7 7" /></button>
-        <section id="panel" class="card show" aria-label="Coach">
-            <div class="head">
-                <div class="intro">
-                    <p class="tag count"><b>"0"{move || a.coach.get() + 1}</b>" / 05"
-                        <span class="dots">{(0..5).map(|i| view! { <i class:on=move || a.coach.get() == i></i> }).collect_view()}</span>
-                        <span class="star">"★ "{move || c().rating}</span>" ("{move || c().reviews}" reviews)"</p>
-                    <h1>{move || c().tagline.0}" "<i>{move || c().tagline.1}</i></h1>
-                    <p class="blurb">{move || c().blurb}</p>
-                    <p class="has">{move || c().amenities.iter().take(4).copied().collect::<Vec<_>>().join(" · ")}<em>" +"{move || c().amenities.len() - 4}</em></p>
+        <p class="hint">"Drag to turn it · scroll for the next"</p>
+        <button class="pill round arrow prev" aria-label="Previous bus" on:click=move |_| a.swipe(-1)><Icon d="M15 5l-7 7 7 7" /></button>
+        <button class="pill round arrow next" aria-label="Next bus" on:click=move |_| a.swipe(1)><Icon d="M9 5l7 7-7 7" /></button>
+        <Show when=move || all.get()><Results open=all /></Show>
+        <section id="panel" class="card show" aria-label="Bus">
+            <Show when=sale fallback=move || view! {
+                <div class="none"><h1>{move || if a.found.get().is_none() { "Looking for buses…" } else { "No buses on sale " }}<i>{move || a.found.get().is_some().then_some("that day.")}</i></h1>
+                    <p class="blurb">"Pick another day or another road at the top."</p></div>
+            }>
+                <div class="head">
+                    <div class="intro">
+                        <p class="tag count"><b>{move || format!("{:02}", at())}</b>{move || format!(" / {:02}", count())}<span class="star">{move || a.now.with(stars)}</span></p>
+                        <h1>{move || t().agency}</h1>
+                        <p class="kind">{move || t().body.name()}" · "{move || t().layout.kind()}" · "{move || t().layout.label()}{move || t().demo.then(|| view! { <span class="sham" title="A made-up agency, for looking around">"Demo"</span> })}</p>
+                        <p class="has">{move || t().has().take(4).collect::<Vec<_>>().join(" · ")}</p>
+                    </div>
+                    <div class="pick" role="group" aria-label="Buses">
+                        {move || a.list.get().into_iter().map(|t| {
+                            let id = t.id;
+                            view! {
+                                <button class="chip two-line" aria-pressed=move || (a.coach.get() == id).to_string()
+                                    style=format!("--dot:{}", t.paint().css[3]) on:click=move |_| a.show(id)><i></i><span>{t.name.clone()}<small>{t.agency.clone()}</small></span><b>{rupees(t.from_price())}</b></button>
+                            }
+                        }).collect_view()}
+                    </div>
+                    <div class="do">
+                        <button class="go" disabled=move || a.moving.get() on:click=move |_| a.enter()>"Step inside"<Icon d=RIGHT /></button>
+                        <button class="pill" on:click=move |_| all.set(true)><Icon d=LIST />"Compare all "{move || a.found.with(|f| f.as_ref().map_or(0, |f| f.len()))}</button>
+                    </div>
                 </div>
-                <div class="pick" role="group" aria-label="Coaches">
-                    {FLEET.iter().enumerate().map(|(i, f)| view! {
-                        <button class="chip" id=format!("chip-{i}") aria-pressed=move || (a.coach.get() == i).to_string()
-                            style=format!("--dot:{}", f.css[3]) on:click=move |_| a.show(i)><i></i>{f.title}</button>
-                    }).collect_view()}
-                </div>
-                <button class="go" disabled=move || a.moving.get() on:click=move |_| a.enter()>"Step inside "{move || c().title}<Icon d=RIGHT /></button>
-            </div>
-            <dl class="facts">
-                <div class="wide"><dt>"Coach"</dt><dd>{move || c().kind}</dd><small>{move || c().axle}</small></div>
-                <div class="wide"><dt>"Layout"</dt><dd>{move || c().layout_label}</dd><small>{move || c().layout_note}</small></div>
-                <div><dt>"Departs → arrives"</dt><dd>{move || times(a).0}" → "{move || times(a).1}<sup>{move || match times(a).2 { 0 => String::new(), d => format!("+{d}") }}</sup></dd>
-                    <small>{move || ROUTES[a.route.get()].from.0}" → "{move || ROUTES[a.route.get()].to.0}</small></div>
-                <div><dt>"Duration"</dt><dd>{move || times(a).3}</dd><small>{move || ROUTES[a.route.get()].km}" km"</small></div>
-                <div><dt>"Seats left"</dt><dd class="big"><Roll value=left /></dd>
-                    <span class="meter"><i style=move || format!("width:{}%", left.get() as usize * 100 / all().max(1))></i></span><small>"of "{all}</small></div>
-                <div><dt>"Fare from"</dt><dd class="big fare"><Roll value=Signal::derive(move || data::fare_from(a.coach.get(), a.route.get())) money=true /></dd><small>"per place · incl. A/C"</small></div>
-            </dl>
+                <dl class="facts">
+                    <div class="wide"><dt>"Bus"</dt><dd>{move || t().name}</dd><small>{move || format!("{} · {}", t().body.name(), t().reg)}</small></div>
+                    <div class="wide"><dt>"Layout"</dt><dd>{move || t().layout.label()}</dd><small>{move || t().layout.note()}</small></div>
+                    <div><dt>"Departs → arrives"</dt><dd>{move || data::hhmm(t().depart_at)}" → "{move || data::hhmm(t().arrive_at())}<sup>{move || plus(t().later_days())}</sup></dd>
+                        <small>{move || here(a).map(|r| format!("{} → {}", r.from, r.to))}</small></div>
+                    <div><dt>"Duration"</dt><dd>{move || data::span(t().minutes as u32)}</dd><small>{move || here(a).map(|r| r.km)}" km"</small></div>
+                    <div><dt>"Seats left"</dt><dd class="big"><Roll value=left /></dd>
+                        <span class="meter"><i style=move || a.now.with(|t| meter(t, t.left()))></i></span><small>"of "{move || t().total()}</small></div>
+                    <div><dt>"Fare from"</dt><dd class="big fare"><Roll value=Signal::derive(move || a.now.with(Trip::from_price)) money=true /></dd><small>"per place · + 5% GST"</small></div>
+                </dl>
+            </Show>
         </section>
     }
 }
 
 fn fares(a: App) -> Vec<i64> {
-    a.places.with(|ps| a.picks.with(|v| v.iter().map(|&i| data::fare(a.coach.get(), a.route.get(), &ps[i])).collect()))
+    a.places.with(|ps| a.picks.with(|v| v.iter().map(|&i| a.now.with(|t| t.fare(&ps[i]))).collect()))
+}
+
+/// The seat map runs from just behind the last row to the driver.
+fn back_of(body: data::Body) -> f32 {
+    body.tail() + 1.05
+}
+fn span(body: data::Body) -> f32 {
+    5.8 - back_of(body)
 }
 
 #[component]
@@ -348,15 +509,15 @@ fn Cabin() -> impl IntoView {
         <p class="tell pill tag">{move || if a.top.get() { "Click a green seat to sit in it" } else { "Drag to look around · scroll to walk" }}</p>
         <section id="panel" class="card tray" aria-label="Seat map">
             <div class="map">
-                <p class="tag"><span>{move || if FLEET[a.coach.get()].layout.raised() { FLEET[a.coach.get()].layout.deck_names()[a.deck.get()] } else { "Seat map" }}</span><span>"Front →"</span></p>
+                <p class="tag"><span>{move || a.now.with(|t| if t.layout.raised() { t.layout.deck_names()[a.deck.get()] } else { "Seat map" })}</span><span>"Front →"</span></p>
                 <div class="deck">
                     {move || {
-                        let (deck, coach, route) = (a.deck.get(), a.coach.get(), a.route.get());
+                        let (deck, trip) = (a.deck.get(), a.now.get());
                         a.places.get().into_iter().enumerate().filter(|(_, p)| p.deck == deck).map(|(i, p)| {
                             let long = p.kind != data::Kind::Recliner;
-                            let (w, h) = (if long { 14.4 } else { 5.6 }, p.width / 2.5 * 100.0);
-                            let place = format!("left:{}%;top:{}%;width:{w}%;height:{h}%", (p.x + 6.4) / 12.2 * 100.0 - w / 2.0, (p.z + 1.25) / 2.5 * 100.0 - h / 2.0);
-                            let price = rupees(data::fare(coach, route, &p));
+                            let (w, h) = (if long { 1.76 } else { 0.68 } / span(trip.body) * 100.0, p.width / 2.5 * 100.0);
+                            let place = format!("left:{}%;top:{}%;width:{w}%;height:{h}%", (p.x - back_of(trip.body)) / span(trip.body) * 100.0 - w / 2.0, (p.z + 1.25) / 2.5 * 100.0 - h / 2.0);
+                            let price = rupees(trip.fare(&p));
                             let label = p.label.clone();
                             view! {
                                 <button style=place class:mine=move || a.picks.with(|v| v.contains(&i))
@@ -370,7 +531,8 @@ fn Cabin() -> impl IntoView {
                         <span class="me" style=move || {
                             let back = a.places.with(|p| p.last().map_or(-4.0, |p| p.x)) as f64;
                             let x = back + (4.75 - back) * a.aisle.get();
-                            format!("left:{}%;top:{}%", (x + 6.4) / 12.2 * 100.0, (FLEET[a.coach.get()].layout.aisle() + 1.25) / 2.5 * 100.0)
+                            let body = a.now.with(|t| t.body);
+                            format!("left:{}%;top:{}%", (x - back_of(body) as f64) / span(body) as f64 * 100.0, (a.now.with(|t| t.layout.aisle()) + 1.25) / 2.5 * 100.0)
                         }></span>
                     </Show>
                 </div>
@@ -402,8 +564,8 @@ fn Tip() -> impl IntoView {
     move || {
         let (i, x, y) = a.tip.get()?;
         let p = a.places.with(|v| v.get(i).cloned())?;
-        let taken = a.booked.with(|b| b[i]);
-        let price = if taken { "Booked".to_string() } else { rupees(data::fare(a.coach.get(), a.route.get(), &p)) };
+        let taken = a.booked.with(|b| b.get(i).copied().unwrap_or(false));
+        let price = if taken { "Booked".to_string() } else { rupees(a.now.with(|t| t.fare(&p))) };
         Some(view! {
             <div class="tip" style=format!("transform:translate({x}px,{y}px)")><div><b>{p.label.clone()}</b><span>{p.describe()}</span><em class:taken=taken>{price}</em></div></div>
         })
@@ -417,11 +579,13 @@ fn Pass() -> impl IntoView {
     let card = NodeRef::<html::Div>::new();
     let place = a.seat.get_untracked().and_then(|i| a.places.with_untracked(|v| v.get(i).cloned()));
     place.map(|p| {
-        let (coach, route) = (a.coach.get_untracked(), a.route.get_untracked());
-        let (c, r) = (&FLEET[coach], &ROUTES[route]);
-        let price = rupees(data::fare(coach, route, &p));
-        let (dep, arr, days, dur) = untrack(|| times(a));
-        let next = (coach + 1 < FLEET.len()).then_some(coach + 1);
+        let t = a.now.get_untracked();
+        let r = untrack(|| here(a)).unwrap_or_else(blank);
+        let price = rupees(t.fare(&p));
+        let next = a.list.with_untracked(|l| {
+            let at = l.iter().position(|x| x.id == t.id)?;
+            l.get(at + 1).map(|n| (n.id, n.name.clone()))
+        });
         view! {
             <p class="tell pill tag">"Drag to look around · this is your view"</p>
             <section class="seatside" aria-label="Boarding pass">
@@ -433,26 +597,26 @@ fn Pass() -> impl IntoView {
                     }
                     on:pointerleave=move |_| tilt.set((0.0, 0.0))>
                     <div class="body">
-                        <p class="strip tag">"Boarding pass · "<b>{c.name}</b><span>{p.describe()}</span></p>
+                        <p class="strip tag">"Boarding pass · "<b>{t.name.clone()}</b><span>{p.describe()}</span></p>
                         <div class="cities">
-                            <div><b>{r.from.0}</b><small>{r.from.1}" · "{dep}</small></div>
-                            <div class="way tag"><span>{dur}</span><i></i></div>
-                            <div><b>{r.to.0}</b><small>{r.to.1}" · "{arr}{(days > 0).then(|| format!(" +{days}"))}</small></div>
+                            <div><b>{r.from}</b><small>{r.from_name}" · "{data::hhmm(t.depart_at)}</small></div>
+                            <div class="way tag"><span>{data::span(t.minutes as u32)}</span><i></i></div>
+                            <div><b>{r.to}</b><small>{r.to_name}" · "{data::hhmm(t.arrive_at())}" "{plus(t.later_days())}</small></div>
                         </div>
-                        <dl><div><dt>"Date"</dt><dd>{untrack(|| night_label(a))}</dd></div><div><dt>"Boarding"</dt><dd>{r.board[0].0}</dd></div>
+                        <dl><div><dt>"Date"</dt><dd>{data::nice_date(t.depart_at)}</dd></div><div><dt>"Run by"</dt><dd>{t.agency.clone()}</dd></div>
                             <div><dt>"Fare"</dt><dd class="big">{price.clone()}</dd></div></dl>
                     </div>
                     <div class="stub">
                         <p class="strip tag">{if p.deck == 1 { "Upper deck" } else { "Lower deck" }}</p>
-                        <span class="tag">{p.noun()}</span><b>{p.label.clone()}</b><Bars text=format!("{}{}", c.name, p.label) count=26 />
+                        <span class="tag">{p.noun()}</span><b>{p.label.clone()}</b><Bars text=format!("{}{}", t.name, p.label) count=26 />
                     </div>
                 </div>
                 <div class="acts">
                     <button class="go" on:click=move |_| if a.pick() { a.dip_to(Stage::Checkout, None) }>"Book "{p.label.clone()}" · "{price}<Icon d=RIGHT /></button>
                     <button class="pill" on:click=move |_| if a.pick() { a.stand() }><Icon d=PLUS />"Add & pick more"</button>
                     <button class="pill" on:click=move |_| a.stand()><Icon d=LEFT />"Back to aisle"</button>
-                    {next.map(|n| view! {
-                        <button class="pill" on:click=move |_| a.dip_to(Stage::Cabin, Some(n))><span class="ask">"Not "<i>"satisfied?"</i></span>"See "{FLEET[n].title}<Icon d=RIGHT /></button>
+                    {next.map(|(id, name)| view! {
+                        <button class="pill" on:click=move |_| a.dip_to(Stage::Cabin, Some(id))><span class="ask">"Not "<i>"satisfied?"</i></span>"See "{name}<Icon d=RIGHT /></button>
                     })}
                 </div>
             </section>
@@ -460,7 +624,22 @@ fn Pass() -> impl IntoView {
     })
 }
 
-// -------------------------------------------------------------------- checkout and ticket
+fn blank() -> Route {
+    Route {
+        id: 0,
+        from: String::new(),
+        from_name: String::new(),
+        to: String::new(),
+        to_name: String::new(),
+        km: 0,
+        minutes: 0,
+        board: vec![],
+        drop: vec![],
+        line: vec![],
+    }
+}
+
+// -------------------------------------------------------------------- checkout
 
 #[derive(Clone, Default, PartialEq)]
 struct Person {
@@ -469,42 +648,27 @@ struct Person {
     who: &'static str,
 }
 
-#[derive(Clone)]
-struct Order {
-    pnr: String,
-    people: Vec<(String, String, String)>,
-    paid: i64,
-    board: (&'static str, String),
-    drop: &'static str,
-    contact: String,
-}
-
 /// Everything typed at checkout. Lives above the stages, so going back to the seats keeps it.
 #[derive(Clone, Copy)]
 struct Form {
     board: RwSignal<usize>,
     drop: RwSignal<usize>,
-    people: RwSignal<BTreeMap<usize, Person>>,
+    people: RwSignal<BTreeMap<String, Person>>,
     mobile: RwSignal<String>,
     email: RwSignal<String>,
-    addons: [RwSignal<bool>; 3],
-    pay: RwSignal<usize>,
-    upi: RwSignal<String>,
-    card: RwSignal<String>,
-    expiry: RwSignal<String>,
-    bank: RwSignal<usize>,
+    flexi: RwSignal<bool>,
+    dinner: RwSignal<bool>,
+    /// Pay was pressed, so show what is missing.
+    tried: RwSignal<bool>,
+    busy: RwSignal<bool>,
 }
 
-fn good_age(s: &str) -> bool {
+pub fn good_age(s: &str) -> bool {
     s.parse::<u32>().is_ok_and(|n| (1..=120).contains(&n))
 }
-fn good_upi(s: &str) -> bool {
-    s.split_once('@').is_some_and(|(a, b)| a.len() > 1 && b.len() > 1 && !b.contains('@')) && !s.contains(' ')
-}
-const BANKS: [&str; 4] = ["State Bank", "HDFC", "ICICI", "Axis"];
 
 #[component]
-fn Booking() -> impl IntoView {
+fn Buy() -> impl IntoView {
     let a = app();
     let f = Form {
         board: RwSignal::new(0),
@@ -512,15 +676,13 @@ fn Booking() -> impl IntoView {
         people: RwSignal::new(BTreeMap::new()),
         mobile: RwSignal::new(String::new()),
         email: RwSignal::new(String::new()),
-        addons: [RwSignal::new(true), RwSignal::new(false), RwSignal::new(false)],
-        pay: RwSignal::new(0),
-        upi: RwSignal::new(String::new()),
-        card: RwSignal::new(String::new()),
-        expiry: RwSignal::new(String::new()),
-        bank: RwSignal::new(0),
+        flexi: RwSignal::new(false),
+        dinner: RwSignal::new(false),
+        tried: RwSignal::new(false),
+        busy: RwSignal::new(false),
     };
-    let order = RwSignal::new(None::<Order>);
-    // other points on another route; other people in other seats
+    let order = RwSignal::new(None::<Booking>);
+    // other points on another route; other people on another bus
     Effect::new(move |_| {
         a.route.track();
         f.board.set(0);
@@ -529,270 +691,355 @@ fn Booking() -> impl IntoView {
     Effect::new(move |_| {
         a.coach.track();
         f.people.set(BTreeMap::new());
+        f.tried.set(false);
     });
+    Effect::new(move |_| {
+        if let Some(me) = a.ui.me.get() {
+            f.mobile.update(|m| {
+                if m.is_empty() && data::valid_mobile(&me.phone) {
+                    *m = me.phone.clone()
+                }
+            });
+            f.email.update(|m| {
+                if m.is_empty() {
+                    *m = me.email.clone()
+                }
+            });
+        }
+    });
+    let over = move || {
+        a.picks.set(vec![]);
+        a.look();
+    };
     view! {
         {move || match a.stage.get() {
             Stage::Checkout => Some(view! { <Checkout f order /> }.into_any()),
-            Stage::Paying => Some(view! { <Paying /> }.into_any()),
-            Stage::Ticket => order.get().map(|o| view! { <Ticket o order /> }.into_any()),
+            Stage::Paying => order.get_untracked().map(|b| view! {
+                <section class="card paying" aria-label="Pay">
+                    <Pay b done=Callback::new(move |b: Booking| {
+                        let sold = b.status == "confirmed";
+                        order.set(Some(b));
+                        over();
+                        if sold { a.stage.set(Stage::Ticket) } else { a.dip_to(Stage::Cabin, None) }
+                    }) />
+                </section>
+            }.into_any()),
+            Stage::Ticket => order.get_untracked().map(|b| view! {
+                <section class="done late" aria-label="Your e-ticket">
+                    <Ticket b />
+                    <div class="acts"><button class="pill" on:click=move |_| { a.seat.set(None); a.stage.set(Stage::Showroom); order.set(None) }>"Book another trip"</button></div>
+                </section>
+            }.into_any()),
             _ => None,
         }}
     }
 }
 
 #[component]
-fn Field(
-    label: &'static str,
+pub fn Field(
+    #[prop(into)] label: String,
     value: RwSignal<String>,
-    ok: fn(&str) -> bool,
-    wrong: &'static str,
+    #[prop(default = |_| true)] ok: fn(&str) -> bool,
+    #[prop(default = "Please check this")] wrong: &'static str,
+    #[prop(default = "text")] kind: &'static str,
     #[prop(default = "text")] mode: &'static str,
-    #[prop(optional)] shape: Option<fn(&str) -> String>,
     #[prop(default = "off")] fill: &'static str,
+    /// Complain about an empty field too.
+    #[prop(optional, into)]
+    strict: Signal<bool>,
 ) -> impl IntoView {
-    let bad = move || value.with(|v| !v.is_empty() && !ok(v));
+    let bad = move || value.with(|v| (strict.get() || !v.is_empty()) && !ok(v));
     view! {
         <label class="field" class:bad=bad><span>{label}</span>
-            <input type="text" inputmode=mode autocomplete=fill aria-invalid=move || bad().to_string() prop:value=move || value.get()
-                on:input:target=move |e| {
-                    let raw = e.target().value();
-                    let v = shape.map_or(raw.clone(), |s| s(&raw));
-                    if v != raw { e.target().set_value(&v); }
-                    value.set(v);
-                } />
+            <input type=kind inputmode=mode autocomplete=fill aria-invalid=move || bad().to_string() prop:value=move || value.get()
+                on:input:target=move |e| value.set(e.target().value()) />
             <Show when=bad><small>{wrong}</small></Show>
         </label>
     }
 }
 
 #[component]
-fn Checkout(f: Form, order: RwSignal<Option<Order>>) -> impl IntoView {
+fn Checkout(f: Form, order: RwSignal<Option<Booking>>) -> impl IntoView {
     let a = app();
-    let bill = Memo::new(move |_| Bill::new(&fares(a), f.addons[0].get(), f.addons[1].get(), f.addons[2].get()));
+    let bill = Memo::new(move |_| Bill::new(&fares(a), f.flexi.get(), f.dinner.get()));
     let line = move |get: fn(&Bill) -> i64| Signal::derive(move || get(&bill.get()));
-    let r = &ROUTES[a.route.get_untracked()];
-    let c = &FLEET[a.coach.get_untracked()];
-    let (dep, arr, days, dur) = untrack(|| times(a));
-    let trip = data::duration(a.coach.get_untracked(), a.route.get_untracked()) as i32;
-    let start = c.depart as i32;
-    let seats: Vec<(usize, String)> =
-        a.places.with_untracked(|p| a.picks.with_untracked(|v| v.iter().map(|&i| (i, p[i].label.clone())).collect()));
-    let points = |name: &'static str, list: &'static [(&'static str, i32); 3], base: i32, chosen: RwSignal<usize>| {
-        list.iter().enumerate().map(move |(i, (place, off))| view! {
-            <label class="point"><input type="radio" name=name prop:checked=move || chosen.get() == i on:change=move |_| chosen.set(i) /><span>{*place}</span><small>{data::clock(base + off).0}</small></label>
+    let t = a.now.get_untracked();
+    let r = untrack(|| here(a)).unwrap_or_else(blank);
+    let (trip, demo) = (t.id, t.demo);
+    let labels: Vec<String> = a.places.with_untracked(|p| a.picks.with_untracked(|v| v.iter().map(|&i| p[i].label.clone()).collect()));
+    let points = |name: &'static str, list: &[data::Stop], base: i64, chosen: RwSignal<usize>| {
+        list.iter().enumerate().map(|(i, s)| view! {
+            <label class="point"><input type="radio" name=name prop:checked=move || chosen.get() == i on:change=move |_| chosen.set(i) /><span>{s.name.clone()}</span><small>{data::hhmm(base + s.off * 60)}</small></label>
         }).collect_view()
     };
-    let addon = |k: usize, title: &'static str, text: &'static str| {
+    let addon = |on: RwSignal<bool>, title: &'static str, text: String| {
         view! {
-            <label class="point"><input type="checkbox" prop:checked=move || f.addons[k].get() on:change:target=move |e| f.addons[k].set(e.target().checked()) /><span>{title}<em>{text}</em></span></label>
+            <label class="point"><input type="checkbox" prop:checked=move || on.get() on:change:target=move |e| on.set(e.target().checked()) /><span>{title}<em>{text}</em></span></label>
         }
     };
-
+    let traveller = Signal::derive(move || a.ui.me.with(|m| m.as_ref().is_some_and(|m| m.role == Role::Customer)));
+    let sold_to = labels.clone();
     let pay = move |_| {
-        let blank_or = |s: RwSignal<String>, ok: fn(&str) -> bool| s.with_untracked(|v| v.is_empty() || ok(v));
-        let ages = f.people.with_untracked(|m| m.values().all(|p| p.age.is_empty() || good_age(&p.age)));
-        let method = match f.pay.get_untracked() {
-            0 => blank_or(f.upi, good_upi),
-            1 => blank_or(f.card, |s| s.len() == 19) && blank_or(f.expiry, good_expiry),
-            _ => true,
-        };
-        if !(ages && method && blank_or(f.mobile, data::valid_mobile) && blank_or(f.email, data::valid_email)) {
-            // focusing also scrolls it into view
-            if let Some(el) = document().query_selector(".sheet .bad input").ok().flatten() {
-                let _ = el.unchecked_into::<web_sys::HtmlElement>().focus();
-            }
-            return a.say("One of the fields needs a second look.");
+        f.tried.set(true);
+        let whole = f.people.with_untracked(|m| {
+            sold_to.iter().all(|l| m.get(l).is_some_and(|p| !p.name.trim().is_empty() && good_age(&p.age) && !p.who.is_empty()))
+        });
+        if !(whole && f.mobile.with_untracked(|v| data::valid_mobile(v)) && f.email.with_untracked(|v| data::valid_email(v))) {
+            // once the page has marked them; focusing also scrolls it into view
+            request_animation_frame(|| {
+                if let Some(el) = document().query_selector(".sheet .bad :is(input, button)").ok().flatten() {
+                    let _ = el.unchecked_into::<web_sys::HtmlElement>().focus();
+                }
+            });
+            return a.say("A few details are still missing.");
         }
-        let people = a.places.with_untracked(|ps| {
-            a.picks.with_untracked(|v| {
-                v.iter()
-                    .enumerate()
-                    .map(|(n, &i)| {
-                        let who = f.people.with_untracked(|m| m.get(&i).cloned().unwrap_or_default());
-                        let name = if who.name.trim().is_empty() { format!("Passenger {}", n + 1) } else { who.name.trim().to_string() };
-                        (ps[i].label.clone(), name, ps[i].describe().to_string())
+        let new = NewBooking {
+            trip,
+            seats: f.people.with_untracked(|m| {
+                sold_to
+                    .iter()
+                    .filter_map(|l| {
+                        m.get(l).map(|p| Seat {
+                            id: 0,
+                            label: l.clone(),
+                            name: p.name.trim().into(),
+                            age: p.age.parse().unwrap_or(0),
+                            gender: p.who.into(),
+                            fare: 0,
+                            boarded: false,
+                        })
                     })
                     .collect()
-            })
+            }),
+            board: f.board.get_untracked(),
+            drop: f.drop.get_untracked(),
+            phone: f.mobile.get_untracked(),
+            email: f.email.get_untracked(),
+            flexi: f.flexi.get_untracked(),
+            dinner: f.dinner.get_untracked(),
+        };
+        f.busy.set(true);
+        leptos::task::spawn_local(async move {
+            match api::post::<Booking>("/bookings", &new).await {
+                Ok(b) => {
+                    order.set(Some(b));
+                    a.stage.set(Stage::Paying);
+                }
+                Err(e) => {
+                    a.say(e);
+                    a.look();
+                }
+            }
+            f.busy.set(false);
         });
-        let contact = [f.mobile, f.email].iter().map(|s| s.get_untracked()).find(|s| !s.is_empty()).unwrap_or_else(|| "—".into());
-        let (place, off) = r.board[f.board.get_untracked()];
-        order.set(Some(Order {
-            pnr: data::pnr(js_sys::Math::random),
-            people,
-            paid: bill.get_untracked().total(),
-            board: (place, data::clock(start + off).0),
-            drop: r.drop[f.drop.get_untracked()].0,
-            contact,
-        }));
-        a.stage.set(Stage::Paying);
-        set_timeout(move || a.stage.set(Stage::Ticket), Duration::from_millis(3000));
     };
 
     view! {
-        <section id="panel" class="card sheet" aria-label="Review and pay">
-            <header><div><p class="tag">"Step 2 of 2"</p><h1>"Review "<i>"& pay"</i></h1></div>
+        <section id="panel" class="card sheet" aria-label="Review and book">
+            <header><div><p class="tag">"Step 2 of 3"</p><h1>"Review "<i>"& book"</i></h1></div>
                 <button class="pill" on:click=move |_| a.dip_to(Stage::Cabin, None)><Icon d=LEFT />"Seats"</button></header>
             <div class="scroll">
                 <div class="trip box">
-                    <p class="tag"><span>{c.name}" · "{c.kind}</span><span>{untrack(|| night_label(a))}</span></p>
-                    <div class="cities"><div><b>{dep}</b><small>{r.from.1}</small></div><div class="way tag"><i></i><span>{dur}</span></div>
-                        <div><b>{arr}<sup>{(days > 0).then(|| format!("+{days}"))}</sup></b><small>{r.to.1}</small></div></div>
-                    <div class="tags">{seats.iter().map(|(_, l)| view! { <span class="seat">{l.clone()}</span> }).collect_view()}</div>
+                    <p class="tag"><span>{t.agency.clone()}" · "{t.name.clone()}</span><span>{data::nice_date(t.depart_at)}</span></p>
+                    <div class="cities"><div><b>{data::hhmm(t.depart_at)}</b><small>{r.from_name.clone()}</small></div><div class="way tag"><i></i><span>{data::span(t.minutes as u32)}</span></div>
+                        <div><b>{data::hhmm(t.arrive_at())}<sup>{plus(t.later_days())}</sup></b><small>{r.to_name.clone()}</small></div></div>
+                    <div class="tags">{labels.iter().map(|l| view! { <span class="seat">{l.clone()}</span> }).collect_view()}</div>
                 </div>
-                <fieldset><legend>"Boarding point"</legend>{points("board", &r.board, start, f.board)}</fieldset>
-                <fieldset><legend>"Dropping point"</legend>{points("drop", &r.drop, start + trip, f.drop)}</fieldset>
+                <Show when=move || !traveller.get()>
+                    <fieldset><legend>"Your account"</legend>
+                        <p class="demo">"The ticket, live tracking and any refund are tied to your account."</p>
+                        <Show when=move || a.ui.me.with(|m| m.is_none()) fallback=|| view! { <p class="demo">"You are signed in as staff. Sign out and use a traveller account to book."</p> }><Account done=Callback::new(|()| ()) /></Show>
+                    </fieldset>
+                </Show>
+                <fieldset><legend>"Boarding point"</legend>{points("board", &r.board, t.depart_at, f.board)}</fieldset>
+                <fieldset><legend>"Dropping point"</legend>{points("drop", &r.drop, t.arrive_at(), f.drop)}</fieldset>
                 <fieldset><legend>"Passengers"</legend>
-                    {seats.iter().map(|(i, label)| {
-                        let i = *i;
-                        let get = move |g: fn(&Person) -> String| f.people.with(|m| m.get(&i).map(g).unwrap_or_default());
-                        let old = move || !get(|p| p.age.clone()).is_empty() && !good_age(&get(|p| p.age.clone()));
+                    {labels.iter().map(|label| {
+                        let key = StoredValue::new(label.clone());
+                        let get = move |g: fn(&Person) -> String| f.people.with(|m| m.get(&key.get_value()).map(g).unwrap_or_default());
+                        let set = move |g: &dyn Fn(&mut Person)| f.people.update(|m| g(m.entry(key.get_value()).or_default()));
+                        let unnamed = move || f.tried.get() && get(|p| p.name.trim().into()).is_empty();
+                        let ageless = move || { let v = get(|p| p.age.clone()); (f.tried.get() || !v.is_empty()) && !good_age(&v) };
+                        let unsaid = move || f.tried.get() && get(|p| p.who.into()).is_empty();
                         view! {
                             <div class="person box"><b class="seat">{label.clone()}</b>
-                                <label class="field"><span>"Full name"</span><input type="text" autocomplete="off" maxlength="40" prop:value=move || get(|p| p.name.clone())
-                                    on:input:target=move |e| f.people.update(|m| m.entry(i).or_default().name = e.target().value()) /></label>
-                                <label class="field age" class:bad=old><span>"Age"</span><input type="text" inputmode="numeric" maxlength="3" autocomplete="off" aria-invalid=move || old().to_string() prop:value=move || get(|p| p.age.clone())
-                                    on:input:target=move |e| f.people.update(|m| m.entry(i).or_default().age = e.target().value()) /></label>
-                                <div class="who" role="group" aria-label="Gender">{["Male", "Female", "Other"].map(|w| view! {
-                                    <button type="button" class="chip" aria-pressed=move || f.people.with(|m| m.get(&i).is_some_and(|p| p.who == w)).to_string()
-                                        on:click=move |_| f.people.update(|m| m.entry(i).or_default().who = w)>{w}</button>
+                                <label class="field" class:bad=unnamed><span>"Full name"</span><input type="text" autocomplete="off" maxlength="60" prop:value=move || get(|p| p.name.clone())
+                                    on:input:target=move |e| { let v = e.target().value(); set(&move |p| p.name = v.clone()) } /></label>
+                                <label class="field age" class:bad=ageless><span>"Age"</span><input type="text" inputmode="numeric" maxlength="3" autocomplete="off" aria-invalid=move || ageless().to_string() prop:value=move || get(|p| p.age.clone())
+                                    on:input:target=move |e| { let v = e.target().value(); set(&move |p| p.age = v.clone()) } /></label>
+                                <div class="who" class:bad=unsaid role="group" aria-label="Gender">{["Male", "Female", "Other"].map(|w| view! {
+                                    <button type="button" class="chip" aria-pressed=move || (get(|p| p.who.into()) == w).to_string()
+                                        on:click=move |_| set(&|p| p.who = w)>{w}</button>
                                 })}</div>
                             </div>
                         }
                     }).collect_view()}
                 </fieldset>
                 <fieldset><legend>"Contact"</legend><div class="two">
-                    <Field label="Mobile number" value=f.mobile ok=data::valid_mobile wrong="Ten digits, starting 6 to 9" mode="tel" />
-                    <Field label="Email for the e-ticket" value=f.email ok=data::valid_email wrong="Like name@example.com" mode="email" />
+                    <Field label="Mobile, for the driver" value=f.mobile ok=data::valid_mobile wrong="Ten digits, starting 6 to 9" mode="tel" fill="tel" strict=f.tried />
+                    <Field label="Email" value=f.email ok=data::valid_email wrong="Like name@example.com" mode="email" fill="email" strict=f.tried />
                 </div></fieldset>
-                <fieldset><legend>"Add-ons"</legend>
-                    {addon(0, "Travel insurance", "₹29 per passenger")}
-                    {addon(1, "Free cancellation", "₹99, until 6 hours before")}
-                    {addon(2, "Dinner box", "₹149 per passenger")}
-                </fieldset>
-                <fieldset><legend>"Pay with"</legend>
-                    <div class="seg pill">{["UPI", "Card", "Net banking"].into_iter().enumerate().map(|(k, n)| view! {
-                        <button type="button" aria-pressed=move || (f.pay.get() == k).to_string() on:click=move |_| f.pay.set(k)>{n}</button>
-                    }).collect_view()}</div>
-                    {move || match f.pay.get() {
-                        0 => view! { <Field label="UPI ID" value=f.upi ok=good_upi wrong="Like name@bank" /> }.into_any(),
-                        1 => view! { <div class="two"><Field label="Card number" value=f.card ok=|s| s.len() == 19 wrong="Sixteen digits" mode="numeric" shape=data::group_card />
-                            <Field label="Expiry (MM/YY)" value=f.expiry ok=good_expiry wrong="Month, then year" mode="numeric" shape=data::group_expiry /></div> }.into_any(),
-                        _ => view! { <div class="who">{BANKS.into_iter().enumerate().map(|(k, b)| view! {
-                            <button type="button" class="chip" aria-pressed=move || (f.bank.get() == k).to_string() on:click=move |_| f.bank.set(k)>{b}</button>
-                        }).collect_view()}</div> }.into_any(),
-                    }}
-                    <p class="demo">"Demo checkout: no real payment is taken and nothing you type is sent. Every field is optional, so please don't use real card details."</p>
+                <fieldset><legend>"Extras"</legend>
+                    {addon(f.flexi, "Free cancellation", format!("{}, until {} hours before. Without it, cancelling isn't refunded.", rupees(data::CANCELLATION), data::FLEXI_HOURS))}
+                    {addon(f.dinner, "Dinner box", format!("{} per passenger", rupees(data::DINNER)))}
                 </fieldset>
                 <dl class="bill box">
-                    <div><dt>"Base fare"</dt><dd><Roll value=line(|b| b.base) money=true /></dd></div>
-                    <div><dt>"Add-ons"</dt><dd><Roll value=line(|b| b.addons) money=true /></dd></div>
+                    <div><dt>"Fare"</dt><dd><Roll value=line(|b| b.base) money=true /></dd></div>
+                    <div><dt>"Extras"</dt><dd><Roll value=line(|b| b.addons) money=true /></dd></div>
                     <div><dt>"GST (5%)"</dt><dd><Roll value=line(|b| b.gst) money=true /></dd></div>
-                    <div><dt>"Convenience fee"</dt><dd><Roll value=line(|b| b.fee) money=true /></dd></div>
                 </dl>
+                <p class="demo">{if demo { "This is a made-up demo agency, so no money changes hands." } else { "Next, you pay the agency directly from any UPI app. Moonberth adds no fee." }}</p>
             </div>
             <footer><div class="sum"><span class="tag">"To pay"</span><b><Roll value=line(Bill::total) money=true /></b></div>
-                <button class="go" on:click=pay><Icon d=LOCK />"Pay securely"</button></footer>
+                <button class="go" disabled=move || !traveller.get() || f.busy.get() on:click=pay><Icon d=LOCK />{move || if traveller.get() { "Hold seats & pay" } else { "Sign in to book" }}</button></footer>
         </section>
     }
 }
 
-fn good_expiry(s: &str) -> bool {
-    s.len() == 5 && s[..2].parse::<u32>().is_ok_and(|m| (1..=12).contains(&m))
+// -------------------------------------------------------------------- payment
+
+/// Any text as a QR code, drawn as one path of unit squares.
+#[component]
+pub fn Qr(text: String, label: &'static str) -> impl IntoView {
+    let (side, path) = qrcode::QrCode::new(text)
+        .map(|q| {
+            let w = q.width();
+            let d: String = q
+                .to_colors()
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| **c == qrcode::Color::Dark)
+                .map(|(k, _)| format!("M{} {}h1v1h-1z", k % w, k / w))
+                .collect();
+            (w, d)
+        })
+        .unwrap_or_default();
+    view! { <svg class="qr" viewBox=format!("-2 -2 {0} {0}", side + 4) role="img" aria-label=label><path d=path /></svg> }
 }
 
+/// Pay the agency by UPI, say so, and wait for them to see it. `done` gets the booking once it is settled either way.
 #[component]
-fn Paying() -> impl IntoView {
-    view! {
-        <section class="card paying" role="status">
-            <h1>"Confirming your "<i>"journey"</i></h1>
-            {["Payment authorised", "Seats locked on the coach", "Issuing your e-ticket"].into_iter().enumerate().map(|(k, t)| view! {
-                <p style=format!("--at:{}s", [0.7, 1.5, 2.3][k])><span><Icon d=CHECK /></span>{t}</p>
-            }).collect_view()}
-        </section>
-    }
-}
-
-#[component]
-fn Ticket(o: Order, order: RwSignal<Option<Order>>) -> impl IntoView {
-    let a = app();
-    let (coach, route) = (a.coach.get_untracked(), a.route.get_untracked());
-    let (c, r) = (&FLEET[coach], &ROUTES[route]);
-    let (dep, arr, days, dur) = untrack(|| times(a));
-    let date = untrack(|| night_label(a));
-    let seats = o.people.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" ");
-    let h = data::hash(&o.pnr);
-    let plate = format!("KA 01 {} {:04}", o.pnr[..2].replace(|c: char| c.is_ascii_digit(), "D"), 1000 + h % 9000);
-
-    // QR as one path of unit squares
-    let (side, path) =
-        qrcode::QrCode::new(format!("{}|{}|{}-{}|{}|{seats}", o.pnr, c.name, r.from.0, r.to.0, a.date_key(a.night.get_untracked())))
-            .map(|q| {
-                let w = q.width();
-                let d: String = q
-                    .to_colors()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| **c == qrcode::Color::Dark)
-                    .map(|(k, _)| format!("M{} {}h1v1h-1z", k % w, k / w))
-                    .collect();
-                (w, d)
-            })
-            .unwrap_or_default();
-
-    // a floating-time event, so it lands at the right local hour whatever the device's zone
-    let key = a.date_key(a.night.get_untracked()).replace('-', "");
-    let end_key = a.nights.with_value(|n| n.get(a.night.get_untracked() + days as usize).map(|n| n.key.replace('-', "")));
-    let stamp = |day: &str, t: &str| format!("{day}T{}00", t.replace(':', ""));
-    let finish = match end_key {
-        Some(k) => format!("DTEND:{}", stamp(&k, &arr)),
-        None => format!("DURATION:PT{}M", data::duration(coach, route)),
+pub fn Pay(b: Booking, done: Callback<Booking>) -> impl IntoView {
+    let ui = expect_context::<Ui>();
+    let b = StoredValue::new(b);
+    let status = RwSignal::new(b.with_value(|b| b.status.clone()));
+    let utr = RwSignal::new(String::new());
+    let left = RwSignal::new(0i64);
+    let busy = RwSignal::new(false);
+    let pnr = b.with_value(|b| b.pnr.clone());
+    let path = StoredValue::new(format!("/bookings/{pnr}"));
+    api::every(1, move || left.set(b.with_value(|b| b.hold_until) - api::now()));
+    api::every(4, move || {
+        if status.get_untracked() != "checking" {
+            return;
+        }
+        leptos::task::spawn_local(async move {
+            if let Ok(now) = api::get::<Booking>(&path.get_value()).await
+                && now.status != "checking"
+                && status.try_get_untracked().is_some()
+            {
+                if now.status != "confirmed" {
+                    ui.say(if now.note.is_empty() { "This booking was closed.".into() } else { now.note.clone() });
+                }
+                done.run(now);
+            }
+        });
+    });
+    let act = move |what: &'static str, body: serde_json::Value| {
+        busy.set(true);
+        leptos::task::spawn_local(async move {
+            match api::post::<Booking>(&format!("{}/{what}", path.get_value()), &body).await {
+                Ok(now) if now.status == "checking" => status.set("checking".into()),
+                Ok(now) => {
+                    ui.say(if now.note.is_empty() { "Done.".into() } else { now.note.clone() });
+                    done.run(now)
+                }
+                Err(e) => ui.say(e),
+            }
+            busy.set(false);
+        });
     };
+    let sent = move |e: ev::SubmitEvent| {
+        e.prevent_default();
+        let v = utr.get_untracked().trim().to_string();
+        if !data::valid_utr(&v) {
+            return ui.say("The UPI reference is the 12-digit number your payment app shows.");
+        }
+        act("paid", serde_json::json!({ "utr": v }));
+    };
+    let v = b.get_value();
+    let (link, demo) = (v.upi_link(), v.trip.demo);
+    view! {
+        <Show when=move || status.get() == "held" fallback=move || view! {
+            <div class="wait" role="status"><span class="spin"></span><h1>"Waiting for "<i>{b.with_value(|b| b.trip.agency.clone())}</i></h1>
+                <p>"They are checking that your payment arrived. Your seats are kept meanwhile, and the ticket opens here by itself."</p>
+                <p class="demo">{if demo { "Demo agencies say yes after about 15 seconds." } else { "You can close this page: the booking is in My trips." }}</p>
+                <a class="pill" href="/trips">"My trips"</a></div>
+        }>
+            <p class="tag split"><span>"Booking "{v.pnr.clone()}</span>
+                <span class="clock" class:few=move || left.get() < 120>{move || if left.get() > 0 { format!("Seats held {}:{:02}", left.get() / 60, left.get() % 60) } else { "The hold ran out".into() }}</span></p>
+            <h1>"Pay "<i>{rupees(v.total)}</i></h1>
+            <p>"to "<b>{v.trip.agency.clone()}</b>", from any UPI app"</p>
+            {demo.then(|| view! { <p class="sham big-note">"Demo agency: please don't pay. Type any 12 digits below."</p> })}
+            <Qr text=link.clone() label="UPI payment code" />
+            <p class="upi"><code>{v.upi.clone()}</code>{(!demo).then(|| view! { <a class="chip" href=link.clone()>"Open my UPI app"</a> })}</p>
+            <form on:submit=sent>
+                <Field label="Then type the 12-digit UPI reference (UTR)" value=utr ok=|s| data::valid_utr(s.trim()) wrong="12 digits, from the payment's details" mode="numeric" />
+                <button class="go" disabled=move || busy.get()>"I have paid"<Icon d=RIGHT /></button>
+            </form>
+            <button class="plain" disabled=move || busy.get() on:click=move |_| act("cancel", api::nothing())>"Cancel and give the seats back"</button>
+        </Show>
+    }
+}
+
+// -------------------------------------------------------------------- ticket
+
+#[component]
+pub fn Ticket(b: Booking) -> impl IntoView {
+    let (t, r) = (b.trip.clone(), b.route.clone());
+    let ((from, at), (to, _)) = (b.boarding(), b.dropping());
+    let (from, to, seats) = (from.to_string(), to.to_string(), b.labels());
+    let stamp = |ts: i64| String::from(js_sys::Date::new(&((ts * 1000) as f64).into()).to_iso_string())[..19].replace(['-', ':'], "") + "Z";
+    let plain = |s: &str| s.replace(['\\', ',', ';', '\n', '\r'], " ");
     let ics = format!(
-        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Moonberth//EN\r\nBEGIN:VEVENT\r\nUID:{0}@moonberth\r\nDTSTAMP:{6}\r\nDTSTART:{1}\r\n{finish}\r\nSUMMARY:{2} {3} to {4}\r\nLOCATION:{5}\r\nDESCRIPTION:PNR {0}\\, seats {seats}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
-        o.pnr,
-        stamp(&key, &dep),
-        c.title,
-        r.from.1,
-        r.to.1,
-        o.board.0,
-        String::from(js_sys::Date::new_0().to_iso_string())[..19].replace(['-', ':'], "") + "Z"
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Moonberth//EN\r\nBEGIN:VEVENT\r\nUID:{0}@moonberth\r\nDTSTAMP:{1}\r\nDTSTART:{2}\r\nDTEND:{3}\r\nSUMMARY:{4} to {5} with {6}\r\nLOCATION:{7}\r\nDESCRIPTION:PNR {0}\\, seats {seats}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        b.pnr,
+        stamp(api::now()),
+        stamp(at),
+        stamp(t.arrive_at()),
+        plain(&r.from_name),
+        plain(&r.to_name),
+        plain(&t.agency),
+        plain(&from),
     );
     let calendar = format!("data:text/calendar;charset=utf-8,{}", String::from(js_sys::encode_uri_component(&ics)));
-    let again = move |_| {
-        a.picks.set(vec![]);
-        a.seat.set(None);
-        a.stage.set(Stage::Showroom);
-        order.set(None);
-    };
+    let open = ["scheduled", "running"].contains(&t.status.as_str());
     view! {
-        <section class="done" aria-label="Your e-ticket">
-            <div class="paper ticket">
-                <div class="body">
-                    <div class="strip"><div><p class="tag">"E-ticket · "{c.kind}</p><b>{c.name}</b></div><span class="ok"><i><Icon d=CHECK /></i>"Booking confirmed"</span></div>
-                    <div class="cities">
-                        <div><b>{r.from.0}</b><small>{r.from.1}" · "{dep}</small></div>
-                        <div class="way tag"><i></i><span>{dur}<br />{r.km}" km"</span></div>
-                        <div><b>{r.to.0}</b><small>{r.to.1}" · "{arr}{(days > 0).then(|| format!(" +{days}"))}</small></div>
-                    </div>
-                    <dl>
-                        <div><dt>"Date"</dt><dd>{date}</dd></div><div><dt>"Boarding at"</dt><dd>{o.board.0}" · "{o.board.1}</dd></div><div><dt>"Dropping at"</dt><dd>{o.drop}</dd></div>
-                        <div><dt>"Coach"</dt><dd>{plate}</dd></div><div><dt>"Amount paid"</dt><dd>{rupees(o.paid)}</dd></div><div><dt>"Contact"</dt><dd class="cut">{o.contact}</dd></div>
-                    </dl>
-                    <ul>{o.people.into_iter().map(|(seat, name, what)| view! { <li><b>{seat}</b><span>{name}</span><small>{what}</small></li> }).collect_view()}</ul>
+        <div class="paper ticket" style=colours(&t)>
+            <div class="body">
+                <div class="strip"><div><p class="tag">{t.name.clone()}" · "{t.body.name()}" · "{t.layout.kind()}</p><b>{t.agency.clone()}</b></div><span class="ok"><i><Icon d=CHECK /></i>"Booking confirmed"</span></div>
+                <div class="cities">
+                    <div><b>{r.from}</b><small>{r.from_name}" · "{data::hhmm(t.depart_at)}</small></div>
+                    <div class="way tag"><i></i><span>{data::span(t.minutes as u32)}<br />{r.km}" km"</span></div>
+                    <div><b>{r.to}</b><small>{r.to_name}" · "{data::hhmm(t.arrive_at())}" "{plus(t.later_days())}</small></div>
                 </div>
-                <div class="stub">
-                    <div class="strip"><p class="tag">"PNR"</p><code>{o.pnr.clone()}</code></div>
-                    <svg class="qr" viewBox=format!("-2 -2 {0} {0}", side + 4) role="img" aria-label="QR code with your booking"><path d=path /></svg>
-                    <small>"Show this at the door. Boarding closes 10 min before departure."</small>
-                    <Bars text=o.pnr count=34 />
-                </div>
+                <dl>
+                    <div><dt>"Date"</dt><dd>{data::nice_date(t.depart_at)}</dd></div><div><dt>"Boarding at"</dt><dd>{from}" · "{data::hhmm(at)}</dd></div><div><dt>"Dropping at"</dt><dd>{to}</dd></div>
+                    <div><dt>"Bus"</dt><dd>{t.reg.clone()}</dd></div><div><dt>"Amount paid"</dt><dd>{rupees(b.total)}</dd></div><div><dt>"Agency"</dt><dd class="cut">{b.agency_phone.clone()}</dd></div>
+                </dl>
+                <ul>{b.seats.iter().map(|s| view! { <li><b>{s.label.clone()}</b><span>{s.name.clone()}</span><small>{s.age}" · "{s.gender.clone()}</small></li> }).collect_view()}</ul>
             </div>
-            <div class="acts">
-                <button class="go" on:click=again>"Book another trip"<Icon d=RIGHT /></button>
-                <button class="pill" on:click=move |_| { let _ = window().print(); }><Icon d=SAVE />"Download / print"</button>
-                <a class="pill" href=calendar download="coach-trip.ics"><Icon d=DATE />"Add to calendar"</a>
+            <div class="stub">
+                <div class="strip"><p class="tag">"PNR"</p><code>{b.pnr.clone()}</code></div>
+                <Qr text=format!("{}|{}|{}|{seats}", b.pnr, t.reg, data::date_key(t.depart_at)) label="QR code with your booking" />
+                <small>"Show this at the door. Boarding closes 10 min before departure."</small>
+                <Bars text=b.pnr.clone() count=34 />
             </div>
-        </section>
+        </div>
+        <div class="acts">
+            {open.then(|| view! { <a class="go" href=format!("/track/{}", b.pnr)><Icon d=PIN />"Track the bus"</a> })}
+            <button class="pill" on:click=move |_| { let _ = window().print(); }><Icon d=SAVE />"Download / print"</button>
+            <a class="pill" href=calendar download="bus-trip.ics"><Icon d=DATE />"Add to calendar"</a>
+        </div>
     }
 }

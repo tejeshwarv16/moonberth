@@ -1,19 +1,26 @@
+[workspace]
+members = ["shared", "server"]
+
 [package]
 name = "moonberth"
 description = "3D overnight-coach seat booking in Rust, WebAssembly and WebGL 2"
 repository = "https://github.com/tejeshwarv16/moonberth"
 publish = false
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
 bytemuck = "1"
 console_error_panic_hook = "0.1"
 earcutr = "0.5"
+gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
 glam = { version = "0.34", features = ["bytemuck"] }
 js-sys = "0.3"
+moonberth-shared = { path = "shared" }
 leptos = { version = "0.8", features = ["csr"] }
 qrcode = { version = "0.15", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 ttf-parser = "0.25"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -31,3 +38,7 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# password hashing is unusably slow without optimisation
+[profile.dev.package."*"]
+opt-level = 2

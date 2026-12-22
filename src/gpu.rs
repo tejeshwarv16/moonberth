@@ -52,6 +52,7 @@ impl Program {
 /// A mesh on the GPU with its instances: position + mirror, colour + flag.
 pub struct Model {
     vao: WebGlVertexArrayObject,
+    data: [WebGlBuffer; 2],
     inst: WebGlBuffer,
     count: i32,
     pub n: i32,
@@ -179,7 +180,7 @@ impl Gpu {
             gl.vertex_attrib_divisor(at, 1);
         }
         gl.bind_vertex_array(None);
-        let mut model = Model { vao, inst, count: m.i.len() as i32, n: 0 };
+        let mut model = Model { vao, data: [vb, ib], inst, count: m.i.len() as i32, n: 0 };
         self.instances(&mut model, &[[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]]);
         Ok(model)
     }
@@ -193,6 +194,14 @@ impl Gpu {
     pub fn draw(&self, m: &Model) {
         self.gl.bind_vertex_array(Some(&m.vao));
         self.gl.draw_elements_instanced_with_i32(Gl::TRIANGLES, m.count, Gl::UNSIGNED_INT, 0, m.n);
+    }
+
+    pub fn forget(&self, m: &Model) {
+        self.gl.delete_vertex_array(Some(&m.vao));
+        m.data.iter().chain([&m.inst]).for_each(|b| self.gl.delete_buffer(Some(b)));
+    }
+    pub fn forget_picture(&self, t: &WebGlTexture) {
+        self.gl.delete_texture(Some(t));
     }
 
     /// Upload a 2D canvas (the livery lettering and the route board).
